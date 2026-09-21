@@ -1,0 +1,124 @@
+version: 1
+daemon:
+  host: 127.0.0.1
+  port: 47831
+routes:
+  codex-subscription:
+    provider: openai
+    runtime: codex
+    model: gpt-5.6-sol
+    reasoning: high
+    capabilities: [text, vision, tools, structured_output]
+  astra-low:
+    provider: openai
+    runtime: codex
+    model: gpt-6-astra
+    reasoning: low
+    capabilities: [text, vision, tools, structured_output]
+  astra-medium:
+    provider: openai
+    runtime: codex
+    model: gpt-6-astra
+    reasoning: medium
+    capabilities: [text, vision, tools, structured_output]
+  astra-high:
+    provider: openai
+    runtime: codex
+    model: gpt-6-astra
+    reasoning: high
+    capabilities: [text, vision, tools, structured_output]
+  astra-xhigh:
+    provider: openai
+    runtime: codex
+    model: gpt-6-astra
+    reasoning: xhigh
+    capabilities: [text, vision, tools, structured_output]
+  astra-max:
+    provider: openai
+    runtime: codex
+    model: gpt-6-astra
+    reasoning: max
+    capabilities: [text, vision, tools, structured_output]
+  openai-coder:
+    provider: openai
+    runtime: api
+    model: gpt-5.6-sol
+    auth: openai-api
+    reasoning: high
+    maxOutputTokens: 64000
+    capabilities: [text, vision, tools, structured_output, native_web]
+    # Optional explicit pricing makes maxCostUsd enforceable when an API does not report cost:
+    # metadata: { inputCostPerMillion: CURRENT_RATE, outputCostPerMillion: CURRENT_RATE }
+  codex-plan:
+    provider: openai
+    runtime: codex
+    model: gpt-5.6-sol
+    reasoning: high
+    capabilities: [text, vision, tools]
+  anthropic-reviewer:
+    provider: anthropic
+    runtime: api
+    model: claude-sonnet-4-6
+    auth: anthropic-api
+    reasoning: high
+    capabilities: [text, vision, tools, structured_output]
+  claude-subscription:
+    provider: anthropic
+    runtime: claude
+    model: claude-sonnet-4-6
+    capabilities: [text, vision, tools]
+  openrouter-research:
+    provider: openrouter
+    runtime: api
+    model: anthropic/claude-sonnet-4
+    auth: openrouter-api
+    reasoning: medium
+    capabilities: [text, vision, tools, native_web]
+profiles:
+  default:
+    defaultRoute: astra-high
+    roles:
+      planner: codex-plan
+      coder: openai-coder
+      researcher: openrouter-research
+      reviewer: anthropic-reviewer
+    allowedRoutes: [codex-subscription, astra-low, astra-medium, astra-high, astra-xhigh, astra-max, openai-coder, codex-plan, anthropic-reviewer, claude-subscription, openrouter-research]
+    allowDiscoveredModels: true
+    maxConcurrency: 8
+    budget:
+      maxTokens: 500000
+      maxCostUsd: 50
+tools:
+  filesystem:
+    enabled: true
+  shell:
+    enabled: true
+    sandbox: required
+  git:
+    enabled: true
+  web:
+    enabled: true
+orchestration:
+  planning: auto
+  evaluation: auto
+  delegation: auto
+  maxDepth: 3
+  maxChildrenPerAgent: 4
+  maxAgentsPerSession: 32
+mcpServers: {}
+# mcpServers:
+#   local-example:
+#     transport: stdio
+#     command: node
+#     args: [./tools/example-mcp.mjs]
+#   remote-example:
+#     transport: streamable-http
+#     url: https://mcp.example.com/mcp
+#     oauth:
+#       type: client-credentials
+#       clientId: saddlepoint
+#       clientSecretEnv: MCP_CLIENT_SECRET
+#       expectedIssuer: https://auth.example.com
+#     headers:
+#       Authorization: Bearer ${MCP_ACCESS_TOKEN}
+#     reconnect: true

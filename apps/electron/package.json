@@ -1,0 +1,61 @@
+{
+  "name": "@saddlepoint/electron",
+  "version": "0.1.0",
+  "description": "A local, model-agnostic multimodal agent orchestration workbench.",
+  "author": "Saddlepoint",
+  "private": true,
+  "type": "module",
+  "main": "dist/main.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.main.json && esbuild src/preload.ts --bundle --platform=node --format=cjs --external:electron --outfile=dist/preload.cjs && vite build",
+    "package:mac": "electron-builder --mac dir --publish never",
+    "typecheck": "tsc -p tsconfig.main.json --noEmit && tsc -p tsconfig.renderer.json --noEmit",
+    "dev": "pnpm build && electron ."
+  },
+  "dependencies": {
+    "@saddlepoint/client": "workspace:*",
+    "@saddlepoint/daemon": "workspace:*",
+    "@saddlepoint/protocol": "workspace:*",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "@types/react": "^18.3.20",
+    "@types/react-dom": "^18.3.6",
+    "@vitejs/plugin-react": "^4.4.1",
+    "electron": "35.7.5",
+    "esbuild": "^0.25.3",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.2"
+  },
+  "build": {
+    "appId": "com.saddlepoint.harness",
+    "productName": "Saddlepoint",
+    "asar": true,
+    "files": [
+      "dist/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "assets",
+        "to": "assets"
+      }
+    ],
+    "directories": {
+      "output": "release"
+    },
+    "mac": {
+      "target": "dir",
+      "category": "public.app-category.developer-tools",
+      "identity": null,
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "Saddlepoint uses the microphone only while you dictate a task.",
+        "NSSpeechRecognitionUsageDescription": "Saddlepoint converts your dictated task to text on macOS."
+      }
+    }
+  }
+}

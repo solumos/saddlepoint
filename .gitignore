@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.saddlepoint/
+saddlepoint.yaml
+*.log
+.DS_Store
+coverage/
+*.tsbuildinfo
+apps/electron/release/
+release/

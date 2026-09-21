@@ -1,0 +1,44 @@
+version: 1
+id: routing_acceptance
+revision: "1"
+description: Compare Auto routing against pinned models using deterministic outcomes for routine, reasoning and delegated tasks.
+cases:
+  - id: routine_extraction
+    prompt: >-
+      Extract the second email address from this text and return only that address:
+      First: alpha@example.com. Second: beta@example.org. Third: gamma@example.net.
+    workspace: evals/fixtures/harness-smoke
+    profile: general
+    timeoutMs: 120000
+    graders:
+      - type: session_status
+        expected: completed
+      - type: output_regex
+        pattern: '^\s*beta@example\.org\s*$'
+  - id: interacting_constraints
+    prompt: >-
+      Solve this ordering problem. Five tasks A, B, C, D and E must each occupy exactly one
+      position from 1 to 5. B is immediately before D. C comes before A. E is neither first
+      nor last. D comes before E. Return only the lexicographically smallest valid ordering
+      as letters separated by single spaces, such as A B C D E. Check every constraint.
+    workspace: evals/fixtures/harness-smoke
+    profile: general
+    timeoutMs: 180000
+    graders:
+      - type: session_status
+        expected: completed
+      - type: output_regex
+        pattern: '^\s*B D C E A\s*$'
+  - id: delegated_extraction
+    prompt: >-
+      Use Saddlepoint's spawn_agent to assign a worker this scoped task: extract the hostname
+      from https://docs.example.org/guide?q=1. Wait for its result, verify it, and return only
+      the hostname. The child can choose its model automatically.
+    workspace: evals/fixtures/harness-smoke
+    profile: general
+    timeoutMs: 180000
+    graders:
+      - type: session_status
+        expected: completed
+      - type: output_regex
+        pattern: '^\s*docs\.example\.org\s*$'

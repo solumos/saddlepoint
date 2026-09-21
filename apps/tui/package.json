@@ -1,0 +1,28 @@
+{
+  "name": "@saddlepoint/tui",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "saddlepoint": "dist/index.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "tsx --test test/*.test.ts",
+    "dev": "tsx src/index.tsx"
+  },
+  "dependencies": {
+    "@saddlepoint/client": "workspace:*",
+    "@saddlepoint/protocol": "workspace:*",
+    "ink": "^5.2.1",
+    "ink-text-input": "^6.0.0",
+    "react": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "@types/react": "^18.3.20",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.3"
+  }
+}

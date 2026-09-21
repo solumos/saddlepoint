@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="500" viewBox="0 0 900 500">
+  <rect width="900" height="500" fill="#f7f3e8"/>
+  <polygon points="120,390 270,110 420,390" fill="#d83b3b"/>
+  <rect x="520" y="120" width="260" height="260" rx="18" fill="#2864d7"/>
+  <text x="450" y="465" text-anchor="middle" font-family="Arial, sans-serif" font-size="72" font-weight="700" fill="#171717">SADDLEPOINT 739</text>
+</svg>

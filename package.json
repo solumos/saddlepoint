@@ -1,0 +1,26 @@
+{
+  "name": "saddlepoint",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@9.15.0",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "build": "pnpm -r build",
+    "typecheck": "pnpm --filter @saddlepoint/protocol build && pnpm --filter @saddlepoint/codex-protocol build && pnpm --filter @saddlepoint/client build && pnpm --filter @saddlepoint/core build && pnpm -r typecheck",
+    "test": "pnpm -r --if-present test",
+    "test:integration:codex": "RUN_CODEX_INTEGRATION=1 pnpm --filter @saddlepoint/core test -- provider.integration.test.ts",
+    "package:mac": "bash scripts/package-macos.sh",
+    "dev:daemon": "pnpm --filter @saddlepoint/daemon dev",
+    "dev:tui": "pnpm --filter @saddlepoint/tui dev",
+    "dev:electron": "pnpm --filter @saddlepoint/electron dev",
+    "start": "pnpm --filter @saddlepoint/daemon start"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "electron-builder": "26.15.3",
+    "typescript": "^5.8.3"
+  }
+}

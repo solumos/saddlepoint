@@ -1,0 +1,23 @@
+version: 1
+id: harness_smoke
+revision: "1"
+description: Verifies a model can complete a contained file task.
+cases:
+  - id: writes_verified_result
+    prompt: >-
+      Create a file named result.txt containing exactly this line:
+      Saddlepoint evaluation passed
+      Verify the file before you finish.
+    workspace: evals/fixtures/harness-smoke
+    profile: code
+    approvalMode: contained
+    timeoutMs: 300000
+    graders:
+      - type: session_status
+        expected: completed
+      - type: file_exists
+        path: result.txt
+      - type: file_contains
+        path: result.txt
+        text: Saddlepoint evaluation passed
+        caseSensitive: true

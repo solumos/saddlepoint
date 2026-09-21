@@ -1,0 +1,140 @@
+import { mkdtemp, mkdir, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { SkillConflictError, SkillRegistry, skillContentDigest } from "../src/skills.js";
+
+const source = (name: string, body: string, description = `${name} description`): string => `---
+name: ${name}
+description: ${description}
+saddlepoint:
+  tools: [filesystem.read]
+---
+${body}
+`;
+
+describe("managed workspace skills", () => {
+  let temporaryRoot: string;
+  let workspace: string;
+  let homeDirectory: string;
+
+  beforeEach(async () => {
+    temporaryRoot = await mkdtemp(path.join(os.tmpdir(), "saddlepoint-skills-"));
+    workspace = path.join(temporaryRoot, "workspace");
+    homeDirectory = path.join(temporaryRoot, "home");
+    await mkdir(workspace);
+    await mkdir(homeDirectory);
+  });
+
+  afterEach(async () => {
+    await rm(temporaryRoot, { recursive: true, force: true });
+  });
+
+  it("creates, reads, updates, lists, and deletes canonical SKILL.md documents with digest concurrency", async () => {
+    const registry = new SkillRegistry({ homeDirectory });
+    await registry.load(workspace);
+    const initialContent = source("focused-review", "Review the change carefully.");
+
+    const created = await registry.create("focused-review", initialContent);
+    expect(created).toMatchObject({
+      name: "focused-review",
+      slug: "focused-review",
+      source: "workspace",
+      scope: "workspace",
+      editable: true,
+      active: true,
+      precedence: 0,
+      content: initialContent,
+    });
+    expect(created.path).toBe(path.join(await realpath(workspace), ".saddlepoint", "skills", "focused-review", "SKILL.md"));
+    expect(created.digest).toBe(skillContentDigest(initialContent));
+    expect(registry.read(created.path)).toEqual(created);
+    expect(registry.summaries({ query: "focused", includeShadowed: true })).toHaveLength(1);
+
+    const externallyEdited = source("focused-review", "An external editor changed these instructions.");
+    const updatedContent = source("focused-review", "Review the updated change carefully.");
+    await writeFile(created.path, externallyEdited);
+    await expect(registry.update("focused-review", updatedContent, created.digest))
+      .rejects.toBeInstanceOf(SkillConflictError);
+    expect(await readFile(created.path, "utf8")).toBe(externallyEdited);
+
+    const updated = await registry.update("focused-review", updatedContent, skillContentDigest(externallyEdited));
+    expect(updated.digest).toBe(skillContentDigest(updatedContent));
+    expect(registry.get("focused-review")?.body).toBe("Review the updated change carefully.");
+    expect((await readdir(path.dirname(updated.path))).filter((entry) => entry.endsWith(".tmp"))).toEqual([]);
+
+    await expect(registry.delete("focused-review", created.digest)).rejects.toBeInstanceOf(SkillConflictError);
+    const deleted = await registry.delete("focused-review", updated.digest);
+    expect(deleted).toEqual({ deleted: true, path: updated.path, digest: updated.digest });
+    expect(registry.get("focused-review")).toBeUndefined();
+    await expect(readFile(updated.path, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("keeps provider skills read-only and reports deterministic source precedence for shadowed names", async () => {
+    const workspaceCodex = path.join(workspace, ".codex", "skills", "workspace-copy");
+    const globalCodex = path.join(homeDirectory, ".codex", "skills", "global-copy");
+    await mkdir(workspaceCodex, { recursive: true });
+    await mkdir(globalCodex, { recursive: true });
+    await writeFile(path.join(workspaceCodex, "SKILL.md"), source("shared", "Workspace Codex instructions."));
+    await writeFile(path.join(globalCodex, "SKILL.md"), source("shared", "Global Codex instructions."));
+
+    const registry = new SkillRegistry({ homeDirectory });
+    await registry.load(workspace);
+    const initial = registry.summaries({ query: "shared", includeShadowed: true });
+    expect(initial).toHaveLength(2);
+    expect(initial[0]).toMatchObject({ source: "codex", scope: "workspace", editable: false, precedence: 2, active: true });
+    expect(initial[1]).toMatchObject({ source: "codex", scope: "global", editable: false, precedence: 4, active: false });
+    expect(registry.get("shared")?.body).toBe("Workspace Codex instructions.");
+
+    const global = initial[1]!;
+    expect(registry.read(global.path).content).toContain("Global Codex instructions.");
+    const duplicated = await registry.duplicate(global.path, "global-copy", "global-copy", global.digest);
+    expect(duplicated).toMatchObject({ name: "global-copy", slug: "global-copy", source: "workspace", editable: true, precedence: 0 });
+    expect(duplicated.content).toContain("Global Codex instructions.");
+
+    const managed = await registry.create("managed-shared", source("shared", "Managed instructions."));
+    const afterCreate = registry.summaries({ query: "", includeShadowed: true }).filter((skill) => skill.name === "shared");
+    expect(afterCreate).toHaveLength(3);
+    expect(afterCreate[0]).toMatchObject({ path: managed.path, active: true, precedence: 0 });
+    expect(afterCreate.slice(1).every((skill) => !skill.active)).toBe(true);
+    expect(registry.get("shared")?.body).toBe("Managed instructions.");
+  });
+
+  it("returns parser issues inline and reloads the registry immediately after a repair", async () => {
+    const invalidContent = "---\nname: broken\nThis frontmatter never closes.";
+    const directory = path.join(workspace, ".saddlepoint", "skills", "broken");
+    const skillPath = path.join(directory, "SKILL.md");
+    await mkdir(directory, { recursive: true });
+    await writeFile(skillPath, invalidContent);
+
+    const registry = new SkillRegistry({ homeDirectory });
+    await registry.load(workspace);
+    expect(registry.issues()).toEqual([expect.objectContaining({
+      path: path.join(await realpath(workspace), ".saddlepoint", "skills", "broken", "SKILL.md"),
+      error: expect.stringContaining("closing '---'"),
+      source: "workspace",
+      scope: "workspace",
+    })]);
+    expect(registry.validate("", "broken")).toMatchObject({ valid: false, issues: [expect.objectContaining({ error: "Skill body is empty" })] });
+    expect(registry.validate(invalidContent, "broken")).toMatchObject({ valid: false, issues: [expect.any(Object)] });
+
+    const repaired = await registry.update("broken", source("broken", "Use the repaired instructions."), skillContentDigest(invalidContent));
+    expect(repaired.name).toBe("broken");
+    expect(registry.issues()).toEqual([]);
+    expect(registry.get("broken")?.body).toBe("Use the repaired instructions.");
+  });
+
+  it("rejects traversal slugs and symlinked managed roots without touching the external target", async () => {
+    const outside = path.join(temporaryRoot, "outside");
+    await mkdir(path.join(outside, "skills"), { recursive: true });
+    await symlink(outside, path.join(workspace, ".saddlepoint"));
+
+    const registry = new SkillRegistry({ homeDirectory });
+    await registry.load(workspace);
+    expect(registry.issues()).toEqual([expect.objectContaining({ error: expect.stringContaining("not a real directory") })]);
+    expect(registry.validate(source("escape", "Do not escape."), "../escape").valid).toBe(false);
+    await expect(registry.create("escape", source("escape", "Do not escape.")))
+      .rejects.toThrow("not a real directory");
+    expect(await readdir(path.join(outside, "skills"))).toEqual([]);
+  });
+});
