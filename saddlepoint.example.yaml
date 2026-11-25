@@ -3,39 +3,44 @@ daemon:
   host: 127.0.0.1
   port: 47831
 routes:
-  codex-subscription:
+  chatgpt-subscription:
     provider: openai
-    runtime: codex
-    model: gpt-5.6-sol
+    runtime: codex # OpenAI app-server transport; uses your ChatGPT sign-in
+    model: gpt-6-astra
     reasoning: high
     capabilities: [text, vision, tools, structured_output]
   astra-low:
     provider: openai
-    runtime: codex
+    runtime: api
+    auth: openai-api
     model: gpt-6-astra
     reasoning: low
     capabilities: [text, vision, tools, structured_output]
   astra-medium:
     provider: openai
-    runtime: codex
+    runtime: api
+    auth: openai-api
     model: gpt-6-astra
     reasoning: medium
     capabilities: [text, vision, tools, structured_output]
   astra-high:
     provider: openai
-    runtime: codex
+    runtime: api
+    auth: openai-api
     model: gpt-6-astra
     reasoning: high
     capabilities: [text, vision, tools, structured_output]
   astra-xhigh:
     provider: openai
-    runtime: codex
+    runtime: api
+    auth: openai-api
     model: gpt-6-astra
     reasoning: xhigh
     capabilities: [text, vision, tools, structured_output]
   astra-max:
     provider: openai
-    runtime: codex
+    runtime: api
+    auth: openai-api
     model: gpt-6-astra
     reasoning: max
     capabilities: [text, vision, tools, structured_output]
@@ -49,12 +54,6 @@ routes:
     capabilities: [text, vision, tools, structured_output, native_web]
     # Optional explicit pricing makes maxCostUsd enforceable when an API does not report cost:
     # metadata: { inputCostPerMillion: CURRENT_RATE, outputCostPerMillion: CURRENT_RATE }
-  codex-plan:
-    provider: openai
-    runtime: codex
-    model: gpt-5.6-sol
-    reasoning: high
-    capabilities: [text, vision, tools]
   anthropic-reviewer:
     provider: anthropic
     runtime: api
@@ -78,15 +77,14 @@ profiles:
   default:
     defaultRoute: astra-high
     roles:
-      planner: codex-plan
+      planner: openai-coder
       coder: openai-coder
       researcher: openrouter-research
       reviewer: anthropic-reviewer
-    allowedRoutes: [codex-subscription, astra-low, astra-medium, astra-high, astra-xhigh, astra-max, openai-coder, codex-plan, anthropic-reviewer, claude-subscription, openrouter-research]
+    allowedRoutes: [chatgpt-subscription, astra-low, astra-medium, astra-high, astra-xhigh, astra-max, openai-coder, anthropic-reviewer, claude-subscription, openrouter-research]
     allowDiscoveredModels: true
     maxConcurrency: 8
     budget:
-      maxTokens: 500000
       maxCostUsd: 50
 tools:
   filesystem:

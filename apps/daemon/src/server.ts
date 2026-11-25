@@ -6,6 +6,7 @@ import path from "node:path";
 import { WebSocketServer, WebSocket } from "ws";
 import {
   AgentCommandSchema,
+  EventPageRequestSchema,
   CapabilityCatalogRequestSchema,
   CreateSessionInputSchema,
   DeleteSessionInputSchema,
@@ -239,9 +240,9 @@ export class DaemonServer {
         case "provider.login.start": {
           const params = request.params as { provider: string; runtime: string; method?: "browser" | "device-code" };
           if (params.provider === "openai" && params.runtime === "codex") {
-            result = await this.providers.startCodexLogin(params.method ?? "browser", (completion) => {
+            result = await this.providers.startChatGptLogin(params.method ?? "browser", (completion) => {
               this.providerChanged();
-              this.store.appendEvent("system.notice", { message: completion.success ? "Codex login completed" : "Codex login failed", provider: "openai", runtime: "codex", ...completion });
+              this.store.appendEvent("system.notice", { message: completion.success ? "ChatGPT login completed" : "ChatGPT login failed", provider: "openai", runtime: "codex", ...completion });
             });
           } else if (params.provider === "anthropic" && params.runtime === "claude") {
             result = await this.providers.startClaudeLogin((event) => {
@@ -260,20 +261,21 @@ export class DaemonServer {
                 provider: "openrouter", runtime: "api", authName, ...completion,
               });
             });
-          } else throw new Error("Interactive login is available for Codex, Claude subscription, and OpenRouter API runtimes");
+          } else throw new Error("Interactive login is available for ChatGPT, Claude subscription and OpenRouter API runtimes");
           break;
         }
         case "provider.login.cancel": {
           const params = request.params as { loginId: string; runtime?: string };
           if (params.runtime === "claude") this.providers.cancelClaudeLogin(params.loginId);
           else if (params.runtime === "api") this.providers.cancelOpenRouterLogin(params.loginId);
-          else await this.providers.cancelCodexLogin(params.loginId);
+          else if (params.runtime === "codex") await this.providers.cancelChatGptLogin(params.loginId);
+          else throw new Error("Unknown interactive login runtime");
           result = { ok: true };
           break;
         }
         case "provider.logout": {
           const params = request.params as { provider: string; runtime: string };
-          if (params.provider === "openai" && params.runtime === "codex") await this.providers.logoutCodex();
+          if (params.provider === "openai" && params.runtime === "codex") await this.providers.logoutChatGpt();
           else if (params.provider === "anthropic" && params.runtime === "claude") await this.providers.logoutClaude();
           else throw new Error("Unknown subscription runtime");
           await this.refreshModelCatalog(true);
@@ -373,6 +375,11 @@ export class DaemonServer {
         }
         case "eval.runs": result = this.store.listEvalRuns((request.params as { suiteId?: string } | undefined)?.suiteId); break;
         case "eval.cancel": result = { cancelled: this.engine.evaluations.cancel(String((request.params as { evalRunId: string }).evalRunId)) }; break;
+        case "events.page": {
+          const params = EventPageRequestSchema.parse(request.params);
+          result = this.store.eventPage(params.sessionId, params.before, params.limit);
+          break;
+        }
         case "events.list": {
           const params = request.params as { since?: number; sessionId?: string } | undefined;
           result = this.store.eventsSince(params?.since ?? 0, params?.sessionId);

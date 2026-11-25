@@ -8,12 +8,13 @@ import { promisify } from "node:util";
 import Anthropic from "@anthropic-ai/sdk";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import OpenAI from "openai";
-import type { ServerNotification, v2 } from "@saddlepoint/codex-protocol";
+import type * as v2 from "@saddlepoint/protocol/providers/openai";
+import type { ServerNotification } from "@saddlepoint/protocol/providers/openai";
 import type { ModelCatalogEntry, ProviderAccount, ProviderSnapshot } from "@saddlepoint/protocol";
 import type { SaddlepointConfig } from "../config.js";
 import { resolveCredential, storeCredential } from "../auth.js";
 import { providerCliEnvironment, resolveClaudeAgentExecutable, resolveExecutable } from "../executables.js";
-import { CodexRpcClient } from "./codex.js";
+import { OpenAiAppServerClient } from "./chatgpt.js";
 
 const execFileAsync = promisify(execFile);
 const DEFAULT_OPENROUTER_AUTH = "openrouter-api";
@@ -77,7 +78,7 @@ export interface ProviderAccountManagerDependencies {
 }
 
 export class ProviderAccountManager {
-  private readonly codexLogins = new Map<string, CodexRpcClient>();
+  private readonly chatGptLogins = new Map<string, OpenAiAppServerClient>();
   private readonly claudeLogins = new Map<string, ClaudeLogin>();
   private readonly openRouterLogins = new Map<string, OpenRouterLogin>();
   private cachedSnapshot?: { expiresAt: number; value: ProviderSnapshot };
@@ -94,75 +95,81 @@ export class ProviderAccountManager {
 
   async snapshot(force = false): Promise<ProviderSnapshot> {
     if (!force && this.cachedSnapshot && this.cachedSnapshot.expiresAt > Date.now()) return this.cachedSnapshot.value;
-    const [codex, claude, apiAccounts, apiModels] = await Promise.all([
-      this.codexSnapshot(),
+    const [chatgpt, claude, apiAccounts, apiModels] = await Promise.all([
+      this.chatGptSnapshot(),
       this.claudeSnapshot(),
       this.apiAccounts(),
       this.apiModels(),
     ]);
     const value = {
-      accounts: [...codex.accounts, claude.account, ...apiAccounts],
-      models: [...codex.models, ...claude.models, ...apiModels],
+      accounts: [...chatgpt.accounts, claude.account, ...apiAccounts],
+      models: [...chatgpt.models, ...claude.models, ...apiModels],
       checkedAt: new Date().toISOString(),
     };
     this.cachedSnapshot = { expiresAt: Date.now() + 30_000, value };
     return value;
   }
 
-  async startCodexLogin(
+  async startChatGptLogin(
     method: "browser" | "device-code",
     onComplete: (completion: ProviderLoginCompletion) => void,
   ): Promise<ProviderLoginResult> {
     this.invalidate();
-    let client!: CodexRpcClient;
-    const notification = (value: ServerNotification) => {
-      if (value.method !== "account/login/completed") return;
+    let loginId: string | null = null;
+    let finished = false;
+    const finish = (completion: ProviderLoginCompletion) => {
+      if (finished) return;
+      finished = true;
       this.invalidate();
-      onComplete({ loginId: value.params.loginId, success: value.params.success, error: value.params.error });
-      if (value.params.loginId) this.codexLogins.delete(value.params.loginId);
+      if (loginId) this.chatGptLogins.delete(loginId);
       client.close();
+      onComplete(completion);
     };
-    client = new CodexRpcClient(
+    const client = new OpenAiAppServerClient(
       this.workspace,
       providerCliEnvironment(),
-      notification,
-      async () => { throw new Error("Unexpected server request during Codex login"); },
-      (error) => onComplete({ loginId: null, success: false, error: error.message }),
+      (value: ServerNotification) => {
+        if (value.method === "account/login/completed") finish(value.params);
+      },
+      async () => { throw new Error("Unexpected server request during ChatGPT login"); },
+      (error) => finish({ loginId, success: false, error: error.message }),
     );
-    client.start();
-    await client.initialize();
-    const params: v2.LoginAccountParams = method === "device-code" ? { type: "chatgptDeviceCode" } : {
-      type: "chatgpt",
-      codexStreamlinedLogin: true,
-      useHostedLoginSuccessPage: true,
-      appBrand: "codex",
-    };
-    const response = await client.request<v2.LoginAccountResponse>("account/login/start", params);
-    if (response.type === "chatgpt") {
-      this.codexLogins.set(response.loginId, client);
-      return { provider: "openai", runtime: "codex", loginId: response.loginId, method, authUrl: response.authUrl };
-    }
-    if (response.type === "chatgptDeviceCode") {
-      this.codexLogins.set(response.loginId, client);
-      return {
-        provider: "openai",
-        runtime: "codex",
-        loginId: response.loginId,
-        method,
-        authUrl: response.verificationUrl,
-        userCode: response.userCode,
+    try {
+      client.start();
+      await client.initialize();
+      const params: v2.LoginAccountParams = method === "device-code" ? { type: "chatgptDeviceCode" } : {
+        type: "chatgpt",
+        codexStreamlinedLogin: true,
+        useHostedLoginSuccessPage: true,
+        appBrand: "chatgpt",
       };
+      const response = await client.request<v2.LoginAccountResponse>("account/login/start", params);
+      if (response.type !== "chatgpt" && response.type !== "chatgptDeviceCode") {
+        throw new Error(`Unexpected ChatGPT login response '${response.type}'`);
+      }
+      loginId = response.loginId;
+      if (!finished) this.chatGptLogins.set(loginId, client);
+      return {
+        provider: "openai", runtime: "codex", loginId, method,
+        authUrl: response.type === "chatgpt" ? response.authUrl : response.verificationUrl,
+        ...(response.type === "chatgptDeviceCode" ? { userCode: response.userCode } : {}),
+      };
+    } catch (error) {
+      client.close();
+      throw error;
     }
-    client.close();
-    throw new Error(`Unexpected Codex login response '${response.type}'`);
   }
 
-  async cancelCodexLogin(loginId: string): Promise<void> {
-    const client = this.codexLogins.get(loginId);
-    if (!client) throw new Error(`Codex login '${loginId}' is not active`);
-    await client.request("account/login/cancel", { loginId } satisfies v2.CancelLoginAccountParams);
-    client.close();
-    this.codexLogins.delete(loginId);
+  async cancelChatGptLogin(loginId: string): Promise<void> {
+    const client = this.chatGptLogins.get(loginId);
+    if (!client) throw new Error(`ChatGPT login '${loginId}' is not active`);
+    try {
+      await client.request("account/login/cancel", { loginId } satisfies v2.CancelLoginAccountParams);
+    } finally {
+      client.close();
+      this.chatGptLogins.delete(loginId);
+      this.invalidate();
+    }
   }
 
   // Authentication stays inside Anthropic's unmodified CLI; Saddlepoint observes only status.
@@ -338,8 +345,8 @@ export class ProviderAccountManager {
     this.invalidate();
   }
 
-  async logoutCodex(): Promise<void> {
-    const client = this.codexClient();
+  async logoutChatGpt(): Promise<void> {
+    const client = this.chatGptClient();
     try {
       client.start();
       await client.initialize();
@@ -351,14 +358,14 @@ export class ProviderAccountManager {
   }
 
   close(): void {
-    for (const client of this.codexLogins.values()) client.close();
-    this.codexLogins.clear();
+    for (const client of this.chatGptLogins.values()) client.close();
+    this.chatGptLogins.clear();
     for (const loginId of this.claudeLogins.keys()) this.finishClaudeLogin(loginId);
     for (const loginId of this.openRouterLogins.keys()) this.finishOpenRouterLogin(loginId);
   }
 
-  private async codexSnapshot(): Promise<{ accounts: ProviderAccount[]; models: ModelCatalogEntry[] }> {
-    const client = this.codexClient();
+  private async chatGptSnapshot(): Promise<{ accounts: ProviderAccount[]; models: ModelCatalogEntry[] }> {
+    const client = this.chatGptClient();
     try {
       client.start();
       await client.initialize();
@@ -391,7 +398,7 @@ export class ProviderAccountManager {
       const authMethod = account.account?.type ?? null;
       const label = account.account?.type === "chatgpt"
         ? account.account.email ?? `ChatGPT ${account.account.planType}`
-        : account.account?.type === "apiKey" ? "OpenAI API key" : "Codex";
+        : account.account?.type === "apiKey" ? "OpenAI API key" : "ChatGPT";
       return {
         accounts: [{
           id: "openai:codex",
@@ -413,7 +420,7 @@ export class ProviderAccountManager {
           runtime: "codex",
           authenticated: false,
           authMethod: null,
-          label: "Codex",
+          label: "ChatGPT",
           detail: {},
           error: error instanceof Error ? error.message : String(error),
         }],
@@ -623,8 +630,8 @@ export class ProviderAccountManager {
     return catalogs.flat();
   }
 
-  private codexClient(): CodexRpcClient {
-    return new CodexRpcClient(
+  private chatGptClient(): OpenAiAppServerClient {
+    return new OpenAiAppServerClient(
       this.workspace,
       providerCliEnvironment(),
       () => undefined,

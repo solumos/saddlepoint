@@ -7,7 +7,8 @@ export const PROTOCOL_VERSION = 9 as const;
 export const ProviderSchema = z.enum(["openai", "anthropic", "openrouter", "mock"]);
 export type Provider = z.infer<typeof ProviderSchema>;
 
-export const RuntimeKindSchema = z.enum(["api", "codex", "claude", "mock"]);
+// Runtime identifiers remain readable after an adapter is removed. Configuration and dispatch validate support.
+export const RuntimeKindSchema = z.string().min(1);
 export type RuntimeKind = z.infer<typeof RuntimeKindSchema>;
 
 export const CapabilitySchema = z.enum([
@@ -576,6 +577,19 @@ export const HarnessEventSchema = z.object({
 });
 export type HarnessEvent = z.infer<typeof HarnessEventSchema>;
 
+export const EventPageRequestSchema = z.object({
+  sessionId: z.string().min(1),
+  before: z.number().int().positive().optional(),
+  limit: z.number().int().min(1).max(500).default(300),
+});
+export type EventPageRequest = z.input<typeof EventPageRequestSchema>;
+export const EventPageSchema = z.object({
+  events: z.array(HarnessEventSchema),
+  nextBefore: z.number().int().positive().nullable(),
+});
+export type EventPage = z.infer<typeof EventPageSchema>;
+
+
 export const ProviderNeutralContextSchema = z.object({
   session: z.object({
     id: z.string(),
@@ -695,7 +709,7 @@ export const ModelRouteCatalogSchema = z.object({
 });
 export type ModelRouteCatalog = z.infer<typeof ModelRouteCatalogSchema>;
 
-export const SkillSourceSchema = z.enum(["workspace", "codex", "claude"]);
+export const SkillSourceSchema = z.enum(["workspace", "shared", "claude"]);
 export type SkillSource = z.infer<typeof SkillSourceSchema>;
 
 export const SkillScopeSchema = z.enum(["workspace", "global"]);

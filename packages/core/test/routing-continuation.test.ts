@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { OpenAiApiRuntime } from "../src/providers/api.js";
-import { CodexAppServerRuntime, CodexRpcClient } from "../src/providers/codex.js";
+import { ChatGptRuntime, OpenAiAppServerClient } from "../src/providers/chatgpt.js";
 import type { RuntimeRequest } from "../src/providers/runtime.js";
 
 const api = vi.hoisted(() => ({ requests: [] as any[] }));
@@ -39,26 +39,34 @@ describe("provider turn boundaries", () => {
     ] }] });
     expect(result.usage).toMatchObject({ inputTokens: 7, outputTokens: 2 });
   });
-
-  it.each([false, true])("keeps Codex delegation in Saddlepoint and delivers the actual input (resume=%s)", async (resume) => {
+  it.each([false, true])("keeps ChatGPT delegation in Saddlepoint and delivers the actual input (resume=%s)", async (resume) => {
     const calls: Array<{ method: string; params: any }> = [];
-    vi.spyOn(CodexRpcClient.prototype, "start").mockImplementation(() => undefined);
-    vi.spyOn(CodexRpcClient.prototype, "initialize").mockResolvedValue(undefined);
-    vi.spyOn(CodexRpcClient.prototype, "close").mockImplementation(() => undefined);
-    vi.spyOn(CodexRpcClient.prototype, "request").mockImplementation(async function (this: any, method, params) {
+    const executeTool = vi.fn().mockResolvedValue({ accepted: true });
+    const checkpoint = vi.fn();
+    vi.spyOn(OpenAiAppServerClient.prototype, "start").mockImplementation(() => undefined);
+    vi.spyOn(OpenAiAppServerClient.prototype, "initialize").mockResolvedValue(undefined);
+    vi.spyOn(OpenAiAppServerClient.prototype, "close").mockImplementation(() => undefined);
+    vi.spyOn(OpenAiAppServerClient.prototype, "request").mockImplementation(async function (this: any, method, params) {
       calls.push({ method, params });
       if (method === "thread/start" || method === "thread/resume") return { thread: { id: "thread-1" } };
       if (method === "turn/start") {
+        expect(await this.onServerRequest({ method: "item/tool/call", params: { tool: "spawn_agent", arguments: { task: "Review" }, callId: "call-1" } }))
+          .toEqual({ contentItems: [{ type: "inputText", text: '{"accepted":true}' }], success: true });
+        this.onNotification({ method: "thread/tokenUsage/updated", params: { threadId: "thread-1", tokenUsage: { last: { inputTokens: 11, outputTokens: 3 } } } });
         setTimeout(() => this.onNotification({ method: "turn/completed", params: { threadId: "thread-1", turn: { id: "turn-1", status: "completed", items: [{ type: "agentMessage", id: "answer-1", text: "Done", phase: "final_answer" }] } } }), 0);
         return { turn: { id: "turn-1" } };
       }
       throw new Error(`Unexpected RPC ${method}`);
     });
     const original = request();
-    const result = await new CodexAppServerRuntime().run({ ...original, route: { ...original.route, runtime: "codex" }, continuation: resume,
+    const result = await new ChatGptRuntime().run({ ...original, route: { ...original.route, runtime: "codex" }, continuation: resume,
       checkpoint: resume ? { runtime: "codex", threadId: "thread-1", orchestrationVersion: 2 } : null,
+      tools: [{ name: "spawn_agent", description: "Delegate through Saddlepoint", inputSchema: { type: "object" } }], executeTool, onCheckpoint: checkpoint,
     });
     expect(result.text).toBe("Done");
+    expect(result.usage).toEqual({ inputTokens: 11, outputTokens: 3, costUsd: 0 });
+    expect(executeTool).toHaveBeenCalledExactlyOnceWith("spawn_agent", { task: "Review" }, "call-1");
+    expect(checkpoint).toHaveBeenLastCalledWith(expect.objectContaining({ runtime: "codex", threadId: "thread-1", turnId: "turn-1", status: "completed" }));
     expect(calls[0]?.params.config).toEqual({ "features.multi_agent": false, "features.multi_agent_v2": false });
     expect(calls.find((call) => call.method === "turn/start")?.params).toMatchObject({ model: "test-model", effort: "low", input: [
       expect.objectContaining({ type: "text", text: expect.stringContaining("Inspect the new image") }),

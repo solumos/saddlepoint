@@ -10,14 +10,13 @@ import {
 } from "@anthropic-ai/claude-agent-sdk";
 import type { Message, MessageContent, Usage } from "@saddlepoint/protocol";
 import { z, type ZodTypeAny } from "zod";
-import { agentProcessEnvironment, resolveClaudeAgentExecutable } from "../executables.js";
+import { agentProcessEnvironment, credentialDirectories, resolveClaudeAgentExecutable } from "../executables.js";
 import { effectiveApprovalMode } from "../permissions.js";
 import type { AgentRuntime, RuntimeRequest, RuntimeResult, RuntimeToolDefinition } from "./runtime.js";
 import { ProviderToolNameMap } from "./tool-names.js";
 
 const PROTECTED_CREDENTIAL_FILES = [
   "~/.claude",
-  "~/.codex",
   "~/.ssh",
   "~/.aws",
   "~/.config/gh",
@@ -337,7 +336,7 @@ class ClaudeSession {
         allowWrite: this.request.permission.writePaths,
       },
       credentials: {
-        files: [...new Set([...PROTECTED_CREDENTIAL_FILES, ...(customConfig ? [customConfig] : [])])]
+        files: [...new Set([...PROTECTED_CREDENTIAL_FILES, ...credentialDirectories(), ...(customConfig ? [customConfig] : [])])]
           .map((credentialPath) => ({ path: credentialPath, mode: "deny" as const })),
         envVars: PROTECTED_CREDENTIAL_ENVIRONMENT
           .filter((name) => !explicitlyGranted.has(name))

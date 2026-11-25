@@ -1,4 +1,4 @@
-import { accessSync, constants, existsSync } from "node:fs";
+import { accessSync, constants, existsSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
@@ -17,7 +17,7 @@ function executable(candidate: string): boolean {
  * Resolve user-installed provider CLIs even when Saddlepoint was launched from
  * Finder, where macOS supplies a much smaller PATH than an interactive shell.
  */
-export function resolveExecutable(name: "codex" | "claude"): string {
+export function resolveExecutable(name: string): string {
   const override = process.env[`SADDLEPOINT_${name.toUpperCase()}_BIN`]
     ?? process.env[`${name.toUpperCase()}_BIN`];
   if (override) {
@@ -126,4 +126,12 @@ export function agentProcessEnvironment(
     if (value !== undefined) environment[name] = value;
   }
   return environment;
+}
+
+/** Protect imported CLI credential stores without depending on a particular harness. */
+export function credentialDirectories(home = os.homedir()): string[] {
+  return readdirSync(home, { withFileTypes: true })
+    .filter((entry) => entry.name.startsWith(".") && (entry.isDirectory() || entry.isSymbolicLink())
+      && existsSync(path.join(home, entry.name, "auth.json")))
+    .map((entry) => path.join(home, entry.name));
 }

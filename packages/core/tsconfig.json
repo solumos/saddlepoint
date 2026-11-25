@@ -5,6 +5,6 @@
     "rootDir": "src",
     "composite": true
   },
-  "references": [{ "path": "../protocol" }, { "path": "../codex-protocol" }],
+  "references": [{ "path": "../protocol" }],
   "include": ["src/**/*.ts"]
 }

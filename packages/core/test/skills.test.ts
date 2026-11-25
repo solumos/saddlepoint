@@ -70,27 +70,27 @@ describe("managed workspace skills", () => {
     await expect(readFile(updated.path, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
   });
 
-  it("keeps provider skills read-only and reports deterministic source precedence for shadowed names", async () => {
-    const workspaceCodex = path.join(workspace, ".codex", "skills", "workspace-copy");
-    const globalCodex = path.join(homeDirectory, ".codex", "skills", "global-copy");
-    await mkdir(workspaceCodex, { recursive: true });
-    await mkdir(globalCodex, { recursive: true });
-    await writeFile(path.join(workspaceCodex, "SKILL.md"), source("shared", "Workspace Codex instructions."));
-    await writeFile(path.join(globalCodex, "SKILL.md"), source("shared", "Global Codex instructions."));
+  it("keeps imported skills read-only and reports deterministic source precedence for shadowed names", async () => {
+    const workspaceShared = path.join(workspace, ".agents", "skills", "workspace-copy");
+    const globalShared = path.join(homeDirectory, ".agents", "skills", "global-copy");
+    await mkdir(workspaceShared, { recursive: true });
+    await mkdir(globalShared, { recursive: true });
+    await writeFile(path.join(workspaceShared, "SKILL.md"), source("shared", "Workspace shared instructions."));
+    await writeFile(path.join(globalShared, "SKILL.md"), source("shared", "Global shared instructions."));
 
     const registry = new SkillRegistry({ homeDirectory });
     await registry.load(workspace);
     const initial = registry.summaries({ query: "shared", includeShadowed: true });
     expect(initial).toHaveLength(2);
-    expect(initial[0]).toMatchObject({ source: "codex", scope: "workspace", editable: false, precedence: 2, active: true });
-    expect(initial[1]).toMatchObject({ source: "codex", scope: "global", editable: false, precedence: 4, active: false });
-    expect(registry.get("shared")?.body).toBe("Workspace Codex instructions.");
+    expect(initial[0]).toMatchObject({ source: "shared", scope: "workspace", editable: false, precedence: 2, active: true });
+    expect(initial[1]).toMatchObject({ source: "shared", scope: "global", editable: false, precedence: 4, active: false });
+    expect(registry.get("shared")?.body).toBe("Workspace shared instructions.");
 
     const global = initial[1]!;
-    expect(registry.read(global.path).content).toContain("Global Codex instructions.");
+    expect(registry.read(global.path).content).toContain("Global shared instructions.");
     const duplicated = await registry.duplicate(global.path, "global-copy", "global-copy", global.digest);
     expect(duplicated).toMatchObject({ name: "global-copy", slug: "global-copy", source: "workspace", editable: true, precedence: 0 });
-    expect(duplicated.content).toContain("Global Codex instructions.");
+    expect(duplicated.content).toContain("Global shared instructions.");
 
     const managed = await registry.create("managed-shared", source("shared", "Managed instructions."));
     const afterCreate = registry.summaries({ query: "", includeShadowed: true }).filter((skill) => skill.name === "shared");

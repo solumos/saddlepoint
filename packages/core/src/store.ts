@@ -506,7 +506,18 @@ export class StateStore {
     const rows = (sessionId
       ? this.db.prepare("SELECT * FROM events WHERE sequence > ? AND session_id = ? ORDER BY sequence").all(sequence, sessionId)
       : this.db.prepare("SELECT * FROM events WHERE sequence > ? ORDER BY sequence").all(sequence)) as unknown as EventRow[];
-    return rows.map((row) => HarnessEventSchema.parse({
+    return rows.map((row) => this.eventFromRow(row));
+  }
+
+  eventPage(sessionId: string, before = Number.MAX_SAFE_INTEGER, limit = 300) {
+    const size = Math.max(1, Math.min(500, limit));
+    const rows = this.db.prepare("SELECT * FROM events WHERE session_id = ? AND sequence < ? ORDER BY sequence DESC LIMIT ?").all(sessionId, before, size + 1) as unknown as EventRow[];
+    const selected = rows.slice(0, size).reverse();
+    return { events: selected.map((row) => this.eventFromRow(row)), nextBefore: rows.length > size ? selected[0]!.sequence : null };
+  }
+
+  private eventFromRow(row: EventRow): HarnessEvent {
+    return HarnessEventSchema.parse({
       id: row.id,
       sequence: row.sequence,
       traceId: row.trace_id ?? row.session_id ?? row.id,
@@ -518,8 +529,9 @@ export class StateStore {
       payload: JSON.parse(row.payload),
       createdAt: row.created_at,
       extensions: row.extensions ? JSON.parse(row.extensions) : undefined,
-    }));
+    });
   }
+
 
   snapshot(): Snapshot {
     const last = this.db.prepare("SELECT COALESCE(MAX(sequence), 0) AS sequence FROM events").get() as { sequence: number };

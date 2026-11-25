@@ -4,6 +4,9 @@ import WebSocket from "ws";
 import {
   CapabilityCatalogSchema,
   HarnessEventSchema,
+  EventPageSchema,
+  type EventPage,
+  type EventPageRequest,
   EvalRunSchema,
   EvalTrialSchema,
   ModelRouteCatalogSchema,
@@ -104,6 +107,8 @@ export class HarnessClient {
     return body.result as T;
   }
 
+  async eventPage(input: EventPageRequest): Promise<EventPage> { return EventPageSchema.parse(await this.rpc("events.page", input)); }
+
   createSession(input: CreateSessionInput): Promise<Session> { return this.rpc("session.create", input); }
   deleteSession(input: DeleteSessionInput): Promise<{ deleted: boolean }> { return this.rpc("session.delete", input); }
   startWorkflow(input: StartWorkflowInput): Promise<Session> { return this.rpc("workflow.start", input); }
@@ -181,3 +186,5 @@ export class HarnessClient {
     return () => socket.close();
   }
 }
+
+export { agentConversation, agentHierarchy, conversationGroups, type ConversationEntry } from "./conversation.js";

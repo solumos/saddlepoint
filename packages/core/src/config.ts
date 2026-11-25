@@ -70,8 +70,8 @@ export const SaddlepointConfigSchema = z.object({
   for (const [name, route] of Object.entries(config.routes)) {
     const valid = route.runtime === "codex" ? route.provider === "openai"
       : route.runtime === "claude" ? route.provider === "anthropic"
-        : route.runtime === "mock" ? route.provider === "mock"
-          : route.provider === "openai" || route.provider === "anthropic" || route.provider === "openrouter";
+      : route.runtime === "mock" ? route.provider === "mock"
+        : route.runtime === "api" && (route.provider === "openai" || route.provider === "anthropic" || route.provider === "openrouter");
     if (!valid) context.addIssue({
       code: z.ZodIssueCode.custom,
       path: ["routes", name],
@@ -104,16 +104,10 @@ export const SaddlepointConfigSchema = z.object({
 
 export type SaddlepointConfig = z.infer<typeof SaddlepointConfigSchema>;
 
-const defaultRoute: ModelRoute = {
-  provider: "openai",
-  runtime: "codex",
-  model: "gpt-5.6-sol",
-  capabilities: ["text", "vision", "tools", "structured_output"],
-};
-
 const astraBaseRoute: Omit<ModelRoute, "reasoning"> = {
   provider: "openai",
-  runtime: "codex",
+  runtime: "api",
+  auth: "openai-api",
   model: "gpt-6-astra",
   capabilities: ["text", "vision", "tools", "structured_output"],
 };
@@ -128,17 +122,17 @@ const astraRoutes: Record<string, ModelRoute> = Object.fromEntries(
 const defaultProfile: RoutingProfile = {
   defaultRoute: "astra-high",
   roles: {},
-  allowedRoutes: ["codex-subscription", ...Object.keys(astraRoutes)],
+  allowedRoutes: Object.keys(astraRoutes),
   allowDiscoveredModels: true,
   fallbacks: {},
   maxConcurrency: 4,
-  budget: { maxTokens: 500_000 },
+  budget: {},
 };
 
 export const DEFAULT_CONFIG: SaddlepointConfig = {
   version: 1,
   daemon: { host: "127.0.0.1", port: 47831 },
-  routes: { "codex-subscription": defaultRoute, ...astraRoutes },
+  routes: astraRoutes,
   profiles: { default: defaultProfile },
   tools: {
     filesystem: { enabled: true },

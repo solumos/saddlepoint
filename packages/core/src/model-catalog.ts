@@ -129,7 +129,7 @@ function routingMetadata(definition: ModelRoute, model: ModelCatalogEntry | unde
   return {
     authenticated: Boolean(account),
     billing: subscription ? "subscription" : definition.runtime === "api" || /api|key|bedrock|vertex/i.test(method) ? "metered" : "unknown",
-    defaultReasoning: typeof model?.detail.defaultReasoningEffort === "string" ? model.detail.defaultReasoningEffort : definition.reasoning,
+    defaultReasoning: definition.reasoning ?? (typeof model?.detail.defaultReasoningEffort === "string" ? model.detail.defaultReasoningEffort : undefined),
     reasoningDescriptions: model?.detail.reasoningDescriptions as Record<string, string> | undefined,
     contextWindow: context && context > 0 ? context : undefined,
     inputCostPerMillion: input === undefined ? number(definition.metadata?.inputCostPerMillion) : input * 1_000_000,

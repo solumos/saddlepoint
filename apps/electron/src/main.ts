@@ -96,13 +96,11 @@ async function daemonBuildId(daemonEntry: string): Promise<string> {
         daemonDist,
         path.resolve(daemonDist, "../../core/dist"),
         path.resolve(daemonDist, "../../protocol/dist"),
-        path.resolve(daemonDist, "../../codex-protocol/dist"),
       ]
     : [
         daemonDist,
         path.resolve(daemonDist, "../../../packages/core/dist"),
         path.resolve(daemonDist, "../../../packages/protocol/dist"),
-        path.resolve(daemonDist, "../../../packages/codex-protocol/dist"),
       ]).sort();
   const hash = createHash("sha256");
   for (const root of roots) {

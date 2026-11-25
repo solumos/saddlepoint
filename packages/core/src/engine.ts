@@ -1033,7 +1033,7 @@ export class HarnessEngine {
         }
         if (!["completed", "failed", "cancelled"].includes(latest.status)) throw new Error("Agent is not available for a message yet");
         if (session.workflowId) throw new Error("Completed workflows cannot be continued as a conversation");
-        for (const approval of this.store.listApprovals(session.id).filter((item) => item.status === "pending" && item.kind === "plan")) {
+        for (const approval of this.store.listApprovals(session.id).filter((item) => item.status === "pending" && item.kind === "plan" && item.agentId === agent.id)) {
           const resolved: Approval = {
             ...approval,
             status: "denied",
@@ -1358,13 +1358,13 @@ export class HarnessEngine {
     const replacesRoot = replaceOriginal && session.rootAgentId === original.id;
     const updated: Session = {
       ...session,
-      status: "running",
+      status: this.store.listApprovals(session.id).some((approval) => approval.status === "pending") ? "waiting_approval" : "running",
       rootAgentId: replacesRoot ? next.id : session.rootAgentId,
       updatedAt: now(),
     };
     this.store.saveSession(updated);
     this.store.appendEvent("session.status", {
-      status: "running",
+      status: updated.status,
       command: replaceOriginal ? "replacement" : "fork",
       previousAgentId: original.id,
       agentId: next.id,

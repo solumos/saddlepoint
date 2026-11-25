@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { CapabilityCatalogSchema, LocalMcpToolScaffoldResultSchema, SessionSchema, SnapshotSchema, type RpcResponse } from "@saddlepoint/protocol";
+import { CapabilityCatalogSchema, EventPageSchema, LocalMcpToolScaffoldResultSchema, SessionSchema, SnapshotSchema, type RpcResponse } from "@saddlepoint/protocol";
 import { DEFAULT_CONFIG, type SaddlepointConfig } from "@saddlepoint/core";
 import { DaemonServer } from "../src/server.js";
 
@@ -91,6 +91,17 @@ test("capabilities.catalog requires daemon authentication and returns the live t
     const enabledCatalog = CapabilityCatalogSchema.parse(enabledRpc.result);
     assert.equal(enabledCatalog.totalTools, 0);
     assert.deepEqual(enabledCatalog.tools, []);
+
+    const pageRequest = { id: "page", method: "events.page", params: { sessionId: "missing", limit: 5 } };
+    const unauthenticatedPage = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(pageRequest) });
+    assert.equal(unauthenticatedPage.status, 401);
+    const pageResponse = await fetch(url, { method: "POST", headers: { authorization: `Bearer ${connection.token}`, "content-type": "application/json" }, body: JSON.stringify(pageRequest) });
+    const page = await pageResponse.json() as RpcResponse<unknown>;
+    assert.equal(page.error, undefined);
+    assert.deepEqual(EventPageSchema.parse(page.result), { events: [], nextBefore: null });
+    const invalidPage = await fetch(url, { method: "POST", headers: { authorization: `Bearer ${connection.token}`, "content-type": "application/json" }, body: JSON.stringify({ ...pageRequest, params: { sessionId: "missing", limit: 501 } }) });
+    assert.ok((await invalidPage.json() as RpcResponse<unknown>).error);
+
   } finally {
     if (started) await server.stop();
     await rm(directory, { recursive: true, force: true });

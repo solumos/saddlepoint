@@ -438,9 +438,9 @@ export class SkillRegistry {
     return [
       { path: path.join(workspace, ".saddlepoint", "skills"), source: "workspace", scope: "workspace", editable: true, precedence: 0, managed: true },
       { path: path.join(workspace, "skills"), source: "workspace", scope: "workspace", editable: false, precedence: 1, managed: false },
-      { path: path.join(workspace, ".codex", "skills"), source: "codex", scope: "workspace", editable: false, precedence: 2, managed: false },
+      { path: path.join(workspace, ".agents", "skills"), source: "shared", scope: "workspace", editable: false, precedence: 2, managed: false },
       { path: path.join(workspace, ".claude", "skills"), source: "claude", scope: "workspace", editable: false, precedence: 3, managed: false },
-      { path: path.join(home, ".codex", "skills"), source: "codex", scope: "global", editable: false, precedence: 4, managed: false },
+      { path: path.join(home, ".agents", "skills"), source: "shared", scope: "global", editable: false, precedence: 4, managed: false },
       { path: path.join(home, ".claude", "skills"), source: "claude", scope: "global", editable: false, precedence: 5, managed: false },
     ];
   }

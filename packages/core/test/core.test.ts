@@ -8,6 +8,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Session } from "@saddlepoint/protocol";
 import {
   DEFAULT_CONFIG,
+  credentialDirectories,
+  loadConfig,
+  runtimeFor,
   HarnessEngine,
   StateStore,
   WorkflowRunner,
@@ -26,7 +29,6 @@ import {
   WorktreeManager,
   agentProcessEnvironment,
 } from "../src/index.js";
-import { codexCollaborationActivity, codexThreadActivity } from "../src/providers/codex.js";
 
 const TEST_CONFIG = {
   ...DEFAULT_CONFIG,
@@ -77,12 +79,39 @@ afterEach(async () => {
 });
 
 describe("routing", () => {
+  it("rejects unsupported runtimes rather than silently selecting a provider API", () => {
+    for (const runtime of ["retired-adapter", "claude", "mock"]) {
+      const route = { ...DEFAULT_CONFIG.routes["astra-high"]!, runtime };
+      expect(() => runtimeFor(route)).toThrow("No runtime for");
+      expect(() => SaddlepointConfigSchema.parse({ ...DEFAULT_CONFIG, routes: { ...DEFAULT_CONFIG.routes, unavailable: route } })).toThrow("cannot use runtime");
+    }
+    expect(runtimeFor(DEFAULT_CONFIG.routes["astra-high"]!).kind).toBe("api");
+  });
+
+  it("loads the documented example with only supported routes", async () => {
+    const example = fileURLToPath(new URL("../../../saddlepoint.example.yaml", import.meta.url));
+    const { config } = await loadConfig(process.cwd(), example);
+    expect(config.routes[config.profiles.default!.defaultRoute]?.runtime).toBe("api");
+    for (const route of Object.values(config.routes)) expect(() => runtimeFor(route)).not.toThrow();
+  });
+
   it("offers every supported Astra reasoning level with Astra High as the default", () => {
     expect(DEFAULT_CONFIG.profiles.default?.defaultRoute).toBe("astra-high");
     for (const reasoning of ["low", "medium", "high", "xhigh", "max"] as const) {
       const route = `astra-${reasoning}`;
       expect(DEFAULT_CONFIG.profiles.default?.allowedRoutes).toContain(route);
-      expect(DEFAULT_CONFIG.routes[route]).toMatchObject({ model: "gpt-6-astra", reasoning });
+      expect(DEFAULT_CONFIG.routes[route]).toMatchObject({ provider: "openai", runtime: "api", auth: "openai-api", model: "gpt-6-astra", reasoning });
+    }
+  });
+
+  it("labels configured thinking levels instead of the provider default", () => {
+    const { catalog } = buildModelRouteCatalog(DEFAULT_CONFIG, {
+      accounts: [], checkedAt: "now",
+      models: [{ provider: "openai", runtime: "api", id: "gpt-6-astra", displayName: "Astra", description: "", isDefault: true, hidden: false,
+        reasoning: ["low", "medium", "high", "xhigh", "max"], inputModalities: ["text"], detail: { defaultReasoningEffort: "medium" } }],
+    });
+    for (const effort of ["low", "medium", "high", "xhigh", "max"]) {
+      expect(catalog.routes.find((route) => route.route === `astra-${effort}`)?.routingMetadata?.defaultReasoning).toBe(effort);
     }
   });
 
@@ -104,7 +133,7 @@ describe("routing", () => {
   it("rejects invalid provider runtimes and dangling profile routes", () => {
     expect(() => SaddlepointConfigSchema.parse({
       version: 1,
-      routes: { broken: { provider: "anthropic", runtime: "codex", model: "wrong", capabilities: ["text"] } },
+      routes: { broken: { provider: "openai", runtime: "claude", model: "wrong", capabilities: ["text"] } },
       profiles: { default: { defaultRoute: "missing", allowedRoutes: ["missing"] } },
     })).toThrow();
   });
@@ -260,65 +289,24 @@ describe("provider tool names", () => {
   });
 });
 
-describe("provider orchestration activity", () => {
-  it("normalizes Codex native worker activity for the durable orchestration view", () => {
-    const activity = codexCollaborationActivity({
-      type: "collabAgentToolCall",
-      id: "collab-1",
-      tool: "spawnAgent",
-      status: "completed",
-      senderThreadId: "root-thread",
-      receiverThreadIds: ["worker-thread"],
-      prompt: "Review the API implementation",
-      model: "gpt-5.6-sol",
-      reasoningEffort: "high",
-      agentsStates: {
-        "worker-thread": { status: "running", message: null },
-      },
-    }, "completed");
-
-    expect(activity).toEqual({
-      kind: "subagent",
-      itemId: "collab-1",
-      operation: "spawnAgent",
-      phase: "completed",
-      parentExternalId: "root-thread",
-      workerExternalIds: ["worker-thread"],
-      task: "Review the API implementation",
-      model: "gpt-5.6-sol",
-      reasoningEffort: "high",
-      workers: {
-        "worker-thread": { status: "running", message: null },
-      },
-    });
-    expect(codexCollaborationActivity({ type: "agentMessage", id: "message-1", text: "Done", phase: null }, "completed")).toBeNull();
-  });
-
-  it("projects provider-owned child threads when collaboration items are absent", () => {
-    const activity = codexThreadActivity({
-      id: "worker-thread",
-      parentThreadId: "root-thread",
-      name: "Backend verification",
-      preview: "Review the backend",
-      agentRole: "reviewer",
-      agentNickname: "Mendel",
-      source: { subAgent: { thread_spawn: { parent_thread_id: "root-thread", depth: 1, agent_path: "/root/backend", agent_nickname: "Mendel", agent_role: null } } },
-      status: { type: "active", activeFlags: [] },
-    } as Parameters<typeof codexThreadActivity>[0]);
-
-    expect(activity).toMatchObject({
-      itemId: "thread:worker-thread",
-      parentExternalId: "root-thread",
-      workerExternalIds: ["worker-thread"],
-      task: "backend worker",
-      phase: "started",
-      workers: { "worker-thread": { status: "running", label: "backend" } },
-    });
-    expect(codexThreadActivity({ id: "root-thread", parentThreadId: null } as Parameters<typeof codexThreadActivity>[0])).toBeNull();
-  });
-});
-
 describe("observability", () => {
+  it("pages session events without gaps or duplicates while new events arrive", async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "saddlepoint-history-"));
+    temporary.push(directory);
+    const store = new StateStore(path.join(directory, "state.sqlite"));
+    try {
+      for (let n = 0; n < 12; n++) { store.appendEvent("system.notice", { n }, "target"); store.appendEvent("system.notice", { n }, "other"); }
+      const latest = store.eventPage("target", undefined, 5);
+      expect(latest.events.map((event) => event.payload.n)).toEqual([7, 8, 9, 10, 11]);
+      store.appendEvent("system.notice", { n: 12 }, "target");
+      const older = store.eventPage("target", latest.nextBefore!, 5);
+      const first = store.eventPage("target", older.nextBefore!, 5);
+      expect([...first.events, ...older.events, ...latest.events].map((event) => event.payload.n)).toEqual(Array.from({ length: 12 }, (_, n) => n));
+      expect(first.nextBefore).toBeNull();
+      expect(store.eventPage("missing")).toEqual({ events: [], nextBefore: null });
+    } finally { store.close(); }
+  });
+
   it("assigns trace identifiers and redacts sensitive event fields by default", async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), "saddlepoint-observability-"));
     temporary.push(directory);
@@ -352,6 +340,16 @@ describe("tool security", () => {
     await expect(registry.execute("filesystem.write", { path: "escape.txt", content: "changed" }, context)).rejects.toThrow("symbolic link");
     await expect(registry.execute("web.fetch", { url: "http://127.0.0.1:47831/health" }, context)).rejects.toThrow("Private or unresolved");
     expect(await readFile(path.join(outside, "secret.txt"), "utf8")).toBe("outside");
+  });
+
+  it("protects imported credential directories without depending on their harness names", async () => {
+    const home = await mkdtemp(path.join(os.tmpdir(), "saddlepoint-credentials-"));
+    temporary.push(home);
+    const credentials = path.join(home, ".external-agent");
+    await mkdir(credentials);
+    await mkdir(path.join(home, ".ordinary-config"));
+    await writeFile(path.join(credentials, "auth.json"), "{}");
+    expect(credentialDirectories(home)).toEqual([credentials]);
   });
 
   it("withholds ambient secrets unless their names are explicitly granted", async () => {
@@ -772,6 +770,27 @@ describe("engine", () => {
     ]));
   });
 
+  it("keeps retired runtime history readable and fails interrupted work without executing it", async () => {
+    const { directory, store, engine } = await fixture();
+    const session = await engine.createSession({ prompt: "hello", workspace: directory });
+    await waitFor(store, (sessions) => sessions.some((item) => item.id === session.id && item.status === "completed"));
+    const root = store.getAgent(store.getSession(session.id)!.rootAgentId!)!;
+    engine.shutdown();
+    const routeSnapshot = { ...root.routeSnapshot!, runtime: "retired-adapter" };
+    store.saveAgent({ ...root, status: "running", turnCompleted: false, routeSnapshot, runtimeState: { runtime: "retired-adapter" } });
+    store.saveSession({ ...store.getSession(session.id)!, status: "running" });
+    const eventsBefore = store.eventsSince(0, session.id).filter((event) => event.kind === "model.started").length;
+    const restarted = new HarnessEngine(TEST_CONFIG, store, directory);
+    try {
+      await restarted.initialize(directory);
+      expect(store.getAgent(root.id)).toMatchObject({ status: "failed", routeSnapshot, error: expect.stringContaining("no durable checkpoint") });
+      expect(store.getSession(session.id)?.status).toBe("failed");
+      expect(store.eventsSince(0, session.id).filter((event) => event.kind === "model.started")).toHaveLength(eventsBefore);
+    } finally {
+      restarted.shutdown();
+    }
+  });
+
   it("fails closed instead of replaying an interrupted non-idempotent tool call", async () => {
     const { directory, store, engine } = await fixture();
     let executions = 0;
@@ -800,7 +819,7 @@ describe("engine", () => {
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
     const root = store.getAgent(store.getSession(session.id)!.rootAgentId!)!;
-    store.saveAgent({ ...root, runtimeState: { runtime: "codex", checkpoint: "test-recovery" } });
+    store.saveAgent({ ...root, runtimeState: { runtime: "openai-api", checkpoint: "test-recovery" } });
     engine.shutdown();
 
     const restarted = new HarnessEngine(TEST_CONFIG, store, directory);

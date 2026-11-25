@@ -1,10 +1,10 @@
 # Saddlepoint
 
-Saddlepoint is a local, model-agnostic multimodal agent harness. One durable daemon coordinates OpenAI, Anthropic, OpenRouter, Codex subscription, and Claude subscription runtimes. The Electron workbench and Ink TUI connect to the same sessions, agent tree, approvals, events, checkpoints, budgets, skills, workflows, evaluations, tools, and MCP servers.
+Saddlepoint is a local, model-agnostic multimodal agent harness. One durable daemon coordinates OpenAI, Anthropic, OpenRouter, ChatGPT subscription, and Claude subscription runtimes. The Electron workbench and Ink TUI connect to the same sessions, agent tree, approvals, events, checkpoints, budgets, skills, workflows, evaluations, tools, and MCP servers.
 
 ## Start it
 
-Requirements are Node 22+, pnpm 9, macOS, and at least one configured provider. The built-in default uses an installed and authenticated `codex` CLI.
+Requirements are Node 22+, pnpm 9, macOS, and at least one configured provider. The built-in defaults use the OpenAI API. Set `OPENAI_API_KEY` or store the `openai-api` credential in Settings; configure another provider to choose a different default.
 
 ```bash
 pnpm install
@@ -19,14 +19,14 @@ pnpm dev:daemon
 pnpm dev:tui
 ```
 
-Copy [saddlepoint.example.yaml](./saddlepoint.example.yaml) to `saddlepoint.yaml` to configure multiple routes. Configuration is loaded from `saddlepoint.yaml`, then `.saddlepoint/config.yaml`, then the built-in Codex route. Electron’s Settings view provides an exact validated JSON editor for every route, profile, tool, and MCP setting; changes reload without losing active persisted state. Only host/port changes require a daemon restart.
+Copy [saddlepoint.example.yaml](./saddlepoint.example.yaml) to `saddlepoint.yaml` to configure multiple routes. Configuration is loaded from `saddlepoint.yaml`, then `.saddlepoint/config.yaml`, then the built-in API routes. Electron’s Settings view provides an exact validated JSON editor for every route, profile, tool, and MCP setting; changes reload without losing active persisted state. Only host/port changes require a daemon restart.
 
 ## Providers and routing
 
-Routes independently select provider, runtime, model, reasoning effort, temperature, output limit, capabilities, credential, base URL, and optional pricing metadata. Profiles assign routes by role, constrain allowed routes, define ordered fallbacks, concurrency, and aggregate budgets. A session can override roles in its prompt:
+Routes independently select provider, runtime, model, reasoning effort, temperature, output limit, capabilities, credential, base URL, and optional pricing metadata. Profiles assign routes by role, constrain allowed routes, define ordered fallbacks, concurrency, and optional aggregate budgets. New sessions have no lifetime token cap unless one is configured; usage is always recorded. A session can override roles in its prompt:
 
 ```text
-/route root=codex-subscription reviewer=anthropic-reviewer
+/route root=astra-high reviewer=anthropic-reviewer
 Implement the change, then have the reviewer audit it.
 ```
 
@@ -48,11 +48,11 @@ A profile can set `automaticRouting: false`. Missing configuration uses these de
 
 Select **Auto · Jev** in either client's model picker, or `/model auto` in the TUI, to clear a manual pin. Messages arriving during execution are saved and handled in order after the active provider turn completes. Decisions, thinking settings, Jev version, confidence, latency and usage are recorded in `agent.route` events and shown in the Agent inspector. Jev usage counts toward Session and Agent budgets. Completed decisions survive restart without being judged again.
 
-Saddlepoint refreshes the model catalogs advertised by authenticated providers and materializes every discovered model as an executable route. A discovered route inherits credentials and runtime settings from its configured route template. If a connected subscription provider has no template yet, Saddlepoint creates a provider-backed template automatically; profiles include these routes by default and can set `allowDiscoveredModels: false` to exclude them. The default OpenRouter connection uses the `openrouter-api` Keychain credential, so its catalog becomes routable without a manual route entry. In Electron, filter and choose the Root model in **Orchestration options**. In the TUI, use `/models [query]` to inspect the current profile's catalog and `/model <model-id-or-route>` to select the Root model for new sessions. Root agents can call `list_models` and pass a returned route as an optional preference to `spawn_agent`. Managed Codex and Claude delegation uses Saddlepoint’s durable `spawn_agent` so child routing cannot bypass Jev.
+Saddlepoint refreshes the model catalogs advertised by authenticated providers and materializes every discovered model as an executable route. A discovered route inherits credentials and runtime settings from its configured route template. If a connected subscription provider has no template yet, Saddlepoint creates a provider-backed template automatically; profiles include these routes by default and can set `allowDiscoveredModels: false` to exclude them. The default OpenRouter connection uses the `openrouter-api` Keychain credential, so its catalog becomes routable without a manual route entry. In Electron, use the model button beside the composer to search models or select **Auto · Jev**. In the TUI, use `/models [query]` to inspect the current profile's catalog and `/model <model-id-or-route>` to select the Root model for new sessions. Root agents can call `list_models` and pass a returned route as an optional preference to `spawn_agent`. Managed provider delegation uses Saddlepoint’s durable `spawn_agent` so child routing cannot bypass Jev.
 
 Authentication options are:
 
-- Codex ChatGPT subscription: Connect in Electron Settings, `/login codex` in the TUI, or authenticate the `codex` CLI.
+- ChatGPT subscription: Install the official `codex` CLI, then connect ChatGPT in Electron Settings or run `/login chatgpt` in the TUI (`/login chatgpt device-code` for device authentication). Existing CLI sign-ins are discovered automatically; credentials remain in the official CLI store. Routes use `provider: openai` and `runtime: codex`, preserving existing configurations and checkpoints. Use `/default-model` to choose a subscription model; API defaults remain available.
 - Claude subscription: Connect in Electron Settings or `/login claude`; Saddlepoint opens the official Claude Code login in Terminal, observes its authenticated status, and uses the official Claude Agent SDK and CLI session.
 - OpenRouter: OAuth PKCE from Settings or `/login openrouter [auth-name]` stores the resulting key in macOS Keychain.
 - OpenAI/Anthropic/OpenRouter API: environment variables (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`) or a named Keychain credential `saddlepoint:<auth-name>`.
@@ -61,11 +61,20 @@ Set `SADDLEPOINT_CODEX_BIN` or `SADDLEPOINT_CLAUDE_BIN` when a CLI is installed 
 
 ## Sessions and control
 
-Direct sessions support general, research, code, and enforced read-only plan profiles. A plan completes at an explicit approval gate; approval creates a linked code session. Electron keeps the Root conversation in the center and a compact orchestration work map beside it. The map includes both Saddlepoint Agents and provider-native workers, with task, state, model, and latest handling status. Select a Saddlepoint Agent there to pause, resume, cancel, retry, steer, fork, reassign, merge, or clean up its worktree. Provider questions and MCP elicitations are durable structured approval forms.
+Direct sessions support general, research, code, and enforced read-only plan profiles. A plan completes at an explicit approval gate; approval creates a linked code session. Electron keeps the conversation primary. Progress updates fold into expandable groups; answers, failures, and approval requests remain visible. The agent hierarchy opens automatically for delegated tasks; **Agents** hides or reopens it. Select a Saddlepoint Agent to view its conversation and send it a prompt directly. Each agent keeps its own draft while you switch; **Back to Root** returns to the main conversation. The hierarchy preserves logical branches across retries and follow-ups, with model choices, permissions, usage, and recovery controls available in the inspector. The inspector includes both Saddlepoint Agents and provider-native workers, with task, state, model, and latest handling status. Select a Saddlepoint Agent there to pause, resume, cancel, retry, steer, fork, reassign, merge, or clean up its worktree. Provider questions and MCP elicitations are durable structured approval forms.
 
 The Electron and TUI conversation composers keep contextual slash commands and `@skill` autocomplete available after task creation. In the TUI, type `/` or a partial command, use Up/Down to navigate, and press Enter or Tab to apply it. `/tools` and `/skills` open searchable multi-select pickers (Space toggles and Enter applies); `/model`, `/routing`, `/workstyle`, and `/workflow` open searchable contextual pickers. Follow-up drafts can attach images, select skills or tools, switch the next-turn model, and update capability or ordinary-approval modes. These overrides reset after the message is sent. Profile, workflow, environment, and orchestration changes remain new-task operations so an in-flight conversation cannot bypass plan or authority boundaries.
 
-In Electron, click **New session**, choose a working directory, enter the task, and click **Start session**. Routing, skills, workflows, approval policy, environment grants, adaptive planning/review/delegation, and Agent limits are under **Orchestration options**. An active session has a persistent Root conversation: follow-up messages continue the same logical root, resolved approval chatter is omitted, older history is folded behind one control, and pending decisions remain in a bounded dock above the composer so Root is always reachable. Delete the selected session from its `•••` menu; confirmation is required before its history, agents, approvals, artifacts, and isolated worktrees are removed. In the TUI, plain text messages the selected session's Root. Use `/new <task>`, `/plan <task>`, or `/code <task>` to create another session, and `/cwd <path>` to choose its directory. Delete one with `/delete-session <session-id> confirm`.
+In Electron, click **New task**, choose a working directory, enter the task, and click **Start task**. The composer shows model and approval policy directly. **Options** contains attachments, skills, tools, workflows, environment grants, work style, and agent limits; slash commands remain available as shortcuts. An active session has persistent conversations for Root and its subagents: follow-ups continue the selected logical agent, older history is folded behind one control, and pending decisions on other agents stay visible above the conversation. Delete the selected session from its `•••` menu; confirmation is required before its history, agents, approvals, artifacts, and isolated worktrees are removed.
+
+The TUI opens in **Tasks**. The chat input is always available and always focused, so letters never act as shortcuts. Type a task and press Enter to start it, or use Up/Down and press Enter on an empty input to open the highlighted task. `/find <text>` searches (an empty `/find` clears the search), and `/active` toggles active-only tasks. Conversations show scrollable output above the composer and an animated activity line. Up/Down and PgUp/PgDn scroll, Home loads earlier history, End (or `/follow`) follows live output, and Ctrl+O (or `/expand`) expands progress. Scrolling up holds your place and shows when new output arrives below.
+
+Use `/agents` to navigate the hierarchy: Up/Down selects an agent, Left/Right collapses or expands branches, and Enter on an empty input opens its conversation. Wide terminals show the tree beside the current conversation. Plain text addresses the current conversation's agent, whose name appears beside the input. `/root` returns to Root, `/tasks` returns to the task browser, and Esc or `/back` goes back. Drafts and scroll positions survive switching conversations and agent retries. Navigation leaves running tasks alone.
+
+Pending decisions remain visible across views. `/decisions` opens approvals and questions; `o` opens the requesting agent. `/settings` groups model, workspace, access and capability controls. `/output` opens the full last command result, including long lists and login URLs. Subagent composers allow messages, images and model selection; task-wide permissions and capabilities remain with Root. Use `/new <task>`, `/plan <task>`, or `/code <task>` to create another session, `/cwd <path>` to choose its directory, and `/delete-session <session-id> confirm` to delete one.
+
+The activity line shows the current tool, elapsed time, queued messages, and explicit completion or waiting states. After 15 seconds without new activity it shows the quiet interval; a dropped connection stops the working animation and reconnects with event replay. History is reconstructed from durable events, fetched in bounded pages as you scroll back.
+
 
 Each Session persists a task contract and orchestration policy. `auto` begins with one Agent, plans when complexity warrants it, delegates only independent work, and requests independent review only when deterministic verification is insufficient. Electron can override planning, review, delegation, maximum depth, children per Agent, and total Agents per Session.
 
@@ -73,11 +82,15 @@ Every code agent receives its own git worktree when the workspace is a repositor
 
 Images can be attached when creating a Session or in any later Root conversation turn. Electron exposes **Image** beside both composers; the TUI queues PNG, JPEG, GIF, or WebP files with `/attach <path>` and clears them with `/detach`. Saddlepoint validates the file signature, declared media type, and 20 MB size limit before persisting the image and sending it natively to a vision-capable route. On macOS, Dictate uses Apple Speech Recognition and Read aloud uses the system voice.
 
-Useful TUI commands include `/sessions`, `/session`, `/models`, `/model`, `/attach`, `/detach`, `/plan`, `/code`, `/research`, `/routing`, `/approvals`, `/secrets`, `/use-skills`, `/message`, `/steer`, `/pause`, `/resume`, `/cancel`, `/retry`, `/fork`, `/reassign`, `/merge`, `/cleanup`, `/approve`, `/deny`, `/answer`, `/providers`, `/skills`, `/mcp`, `/workflows`, `/workflow`, `/evals`, `/eval`, `/eval-runs`, and `/eval-run`. `/session <id-prefix>` selects which durable session the TUI controls. `/routing <profile>` selects the routing profile for new sessions; `/model <model-id-or-route>` selects the Root model for the next task or follow-up, including for `/eval <suite>`. `/approvals strict|contained|unrestricted` selects the policy for the next submission, and `/secrets NAME,NAME` controls explicit environment grants. `/attach <path>` queues an image for the next new Session or Root message. `@skill` autocomplete is the fastest way to attach one skill; `/skills` selects several, while `/use-skills skill-one,skill-two` remains a compatibility alias. `/yolo` remains a compatibility alias for one unrestricted code Session.
+TUI settings match Electron Settings. `/settings` lists every section. Under **Accounts**, `/accounts` shows connection status and connects Claude or OpenRouter; `/default-model` persists the routing profile's default model; `/auto-routing on|off` toggles Jev; and `/credential <name>` stores a hidden API key in macOS Keychain. Under **Skills & tools**, use `/skill new|edit|duplicate|delete`, `/try <tool> [json]`, `/mcp-add <name> <command> [args…]` or `<name> <url> [sse]`, `/mcp-reconnect <server>`, and `/local-tool <slug> <tool> <description>`. Under **Advanced**, `/config` edits the full configuration in `$VISUAL`/`$EDITOR` and validates it before reloading. `/eval-cancel <run-id>` stops an evaluation. Skill edits also open `$EDITOR`.
+
+To make the Claude subscription the default, run `/login claude` if needed, then `/default-model` and choose a Claude model (subscription models are listed first), then `/auto-routing off`. With Jev enabled, the default model is only the fallback when Jev is unsure.
+
+Useful TUI commands include `/sessions`, `/session`, `/models`, `/model`, `/attach`, `/detach`, `/plan`, `/code`, `/research`, `/routing`, `/approvals`, `/secrets`, `/use-skills`, `/message`, `/steer`, `/pause`, `/resume`, `/cancel`, `/retry`, `/fork`, `/reassign`, `/merge`, `/cleanup`, `/approve`, `/deny`, `/answer`, `/providers`, `/skills`, `/mcp`, `/workflows`, `/workflow`, `/evals`, `/eval`, `/eval-runs`, and `/eval-run`. `/session <id-prefix>` selects which durable session the TUI controls. `/routing <profile>` selects the routing profile for new sessions; `/model <model-id-or-route>` selects the next task’s Root model or the selected agent’s next-turn model, including a Root override for `/eval <suite>`. `/approvals strict|contained|unrestricted` selects the policy for the next submission, and `/secrets NAME,NAME` controls explicit environment grants. `/attach <path>` queues an image for the next new Session or selected agent message. `@skill` autocomplete is the fastest way to attach one skill; `/skills` selects several, while `/use-skills skill-one,skill-two` remains a compatibility alias. `/yolo` remains a compatibility alias for one unrestricted code Session.
 
 ## Skills
 
-Saddlepoint discovers recursive `SKILL.md` files in `.saddlepoint/skills`, `skills`, `.codex/skills`, `.claude/skills`, and the user Codex/Claude skill directories. Earlier roots have precedence. Select discovered skills in Electron’s new-session composer or with the TUI’s `/use-skills` command. Standard `name`, `description`, `model`/`route`, and `allowed-tools` frontmatter is supported, plus harness metadata:
+Saddlepoint discovers recursive `SKILL.md` files in `.saddlepoint/skills`, `skills`, `.agents/skills`, `.claude/skills`, and the user `.agents/skills` and `.claude/skills` directories. Earlier roots have precedence. Select discovered skills in Electron’s new-session composer or with the TUI’s `/use-skills` command. Standard `name`, `description`, `model`/`route`, and `allowed-tools` frontmatter is supported, plus harness metadata:
 
 ```yaml
 ---
@@ -157,9 +170,8 @@ The packaged app includes the daemon and compiled Apple dictation helper; provid
 pnpm typecheck
 pnpm test
 pnpm build
-pnpm test:integration:codex
 ```
 
-Other real-provider integration tests in `packages/core/test/provider.integration.test.ts` are opt-in through their documented environment flags. The deterministic mock runtime exists only for tests and is never selected by production defaults.
+Real-provider integration tests in `packages/core/test/provider.integration.test.ts` are opt-in through their documented environment flags. The deterministic mock runtime exists only for tests and is never selected by production defaults.
 
 Repository navigation and invariants are summarized in [AGENTS.md](./AGENTS.md) and [ARCHITECTURE.md](./ARCHITECTURE.md).

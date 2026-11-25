@@ -38,14 +38,10 @@ async function invoke(route: ModelRoute): Promise<string> {
   }
 }
 
-describe.runIf(process.env.RUN_CODEX_INTEGRATION === "1")("Codex app-server integration", () => {
-  it("runs an authenticated exact-protocol turn", async () => {
-    expect(await invoke({
-      provider: "openai",
-      runtime: "codex",
-      model: process.env.CODEX_INTEGRATION_MODEL ?? "gpt-5.6-sol",
-      capabilities: ["text", "tools"],
-    })).toBe("SADDLEPOINT_PROVIDER_OK");
+describe.runIf(process.env.RUN_CHATGPT_INTEGRATION === "1")("ChatGPT subscription integration", () => {
+  it("runs an authenticated app-server turn", async () => {
+    if (!process.env.CHATGPT_INTEGRATION_MODEL) throw new Error("CHATGPT_INTEGRATION_MODEL is required");
+    expect(await invoke({ provider: "openai", runtime: "codex", model: process.env.CHATGPT_INTEGRATION_MODEL, capabilities: ["text", "tools"] })).toBe("SADDLEPOINT_PROVIDER_OK");
   }, 150_000);
 });
 

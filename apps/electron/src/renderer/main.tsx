@@ -5,6 +5,7 @@ import remarkGfm from "remark-gfm";
 import { composerCommandFragment, composerCommandMatches, composerSkillMentionFragment, removeComposerCommandFragment, replaceComposerSkillMention, resolveTaskProfile } from "@saddlepoint/protocol";
 import type { Agent, Approval, ApprovalMode, AvailableModelRoute, CapabilityCatalog, CapabilityMode, EvalRun, EvalSuite, EvalTrial, HarnessEvent, LocalMcpToolScaffoldResult, McpConnectionSummary, ModelRouteCatalog, OrchestrationPolicy, ProviderSnapshot, Session, SkillDocument, SkillSummary, Snapshot, TaskProfileRequest, ToolSummary } from "@saddlepoint/protocol";
 import "./styles.css";
+import { agentConversation, agentHierarchy, conversationGroups, type ConversationEntry } from "@saddlepoint/client/conversation";
 
 const terminal = new Set(["completed", "failed", "cancelled"]);
 type HarnessOptions = {
@@ -40,20 +41,33 @@ function MarkdownContent({ text }: { text: string }) {
 }
 
 function SessionList({ snapshot, selected, onSelect, onNew, onEvaluations, onSettings }: { snapshot: Snapshot; selected?: string | null; onSelect(id: string): void; onNew(): void; onEvaluations(): void; onSettings(): void }) {
-  const sessions = snapshot.sessions.filter((session) => session.origin.kind !== "evaluation");
+  const [query, setQuery] = useState("");
+  const sessions = snapshot.sessions.filter((session) => session.origin.kind !== "evaluation" && session.title.toLowerCase().includes(query.toLowerCase()));
   return <aside className="session-list panel">
-    <div className="brand"><span className="brand-mark">S</span><strong>Saddlepoint</strong><span className="brand-actions"><button onClick={onEvaluations}>Evals</button><button className="settings-button" onClick={onSettings} title="Settings">⚙</button></span></div>
-    <div className="session-list-heading"><span className="section-label">TASKS</span><button className="new-session-button" onClick={onNew}>＋ New task</button></div>
+    <div className="brand"><span className="brand-mark">S</span><strong>Saddlepoint</strong></div>
+    <div className="session-list-heading"><button className="new-session-button" onClick={onNew}>＋ New task</button></div>
+    <input className="session-search" type="search" aria-label="Search tasks" placeholder="Search tasks" value={query} onChange={(event) => setQuery(event.target.value)} />
     <div className="sessions">
       {sessions.map((session) => <button key={session.id} className={`session-row ${selected === session.id ? "selected" : ""}`} onClick={() => onSelect(session.id)}>
-        <StatusDot status={session.status} /><span><strong>{session.title}</strong><small>{new Date(session.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</small></span>
+        <StatusDot status={session.status} /><span><strong title={session.title}>{session.title}</strong><small>{new Date(session.createdAt).toLocaleDateString([], { month: "short", day: "numeric" })} · {session.status.replaceAll("_", " ")}</small></span>
       </button>)}
-      {sessions.length === 0 && <div className="empty">Your tasks will appear here.</div>}
+      {sessions.length === 0 && <div className="empty">{query ? "No matching tasks." : "Your tasks will appear here."}</div>}
     </div>
+    <nav className="sidebar-footer" aria-label="Workspace"><button onClick={onSettings}>Settings</button><button onClick={onEvaluations}>Evaluations</button></nav>
   </aside>;
 }
 
 type LoadedEvalSuite = EvalSuite & { path: string; digest: string };
+
+function Modal({ label, close, children }: { label: string; close(): void; children: React.ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = ref.current!;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+  return <dialog ref={ref} className="modal-backdrop" aria-label={label} onCancel={(event) => { event.preventDefault(); close(); }}>{children}</dialog>;
+}
 
 function Evaluations({ models, close, openSession }: { models: AvailableModelRoute[]; close(): void; openSession(id: string): void }) {
   const [suites, setSuites] = useState<LoadedEvalSuite[]>([]);
@@ -104,7 +118,7 @@ function Evaluations({ models, close, openSession }: { models: AvailableModelRou
     await window.saddlepoint.rpc("eval.cancel", { evalRunId: selectedRun.id });
     await refresh();
   };
-  return <div className="modal-backdrop"><section className="settings-modal eval-modal">
+  return <Modal label="Evaluations" close={close}><section className="settings-modal eval-modal">
     <header><h2>Evaluations</h2><div className="header-actions"><button onClick={close}>Close</button></div></header>
     <div className="eval-grid">
       <aside className="eval-suites"><div className="section-title">SUITES <span>{suites.length}</span></div>{suites.map((suite) => <button key={suite.id} className={selectedSuiteId === suite.id ? "selected" : ""} onClick={() => { setSelectedSuiteId(suite.id); setSelectedRunId(runs.find((run) => run.suiteId === suite.id)?.id ?? ""); }}><strong>{suite.id}</strong><small>{suite.cases.length} cases · rev {suite.revision}</small></button>)}{suites.length === 0 && <div className="empty">Add YAML suites under evals/.</div>}</aside>
@@ -119,7 +133,7 @@ function Evaluations({ models, close, openSession }: { models: AvailableModelRou
       </section>
     </div>
     {status && <footer className="settings-status">{status}</footer>}
-  </section></div>;
+  </section></Modal>;
 }
 
 const emptyCapabilityCatalog: CapabilityCatalog = {
@@ -168,7 +182,7 @@ function ToolTrialForm({ tool, workspace, close, report }: { tool: ToolSummary; 
 }
 
 function Settings({ close, configChanged, workspace }: { close(): void; configChanged(): void; workspace: string }) {
-  const [tab, setTab] = useState<"accounts" | "capabilities" | "configuration">("capabilities");
+  const [tab, setTab] = useState<"accounts" | "capabilities" | "configuration">("accounts");
   const [config, setConfig] = useState("");
   const [configObject, setConfigObject] = useState<Record<string, unknown>>();
   const [routingStatus, setRoutingStatus] = useState<{ enabled: boolean; model: string; credentialConfigured: boolean }>();
@@ -227,13 +241,11 @@ function Settings({ close, configChanged, workspace }: { close(): void; configCh
       await persistConfig(parsed, "Configuration saved and capabilities reloaded.");
     } catch (error) { setStatus(error instanceof Error ? error.message : String(error)); }
   };
-  const login = async (provider: string, runtime: string, method?: string, credentialName?: string) => {
+  const login = async (provider: string, runtime: string, credentialName?: string) => {
     try {
-      const result = await window.saddlepoint.rpc<{ authUrl?: string; userCode?: string }>("provider.login.start", { provider, runtime, method, authName: credentialName });
+      const result = await window.saddlepoint.rpc<{ authUrl?: string }>("provider.login.start", { provider, runtime, authName: credentialName });
       if (result.authUrl) await window.saddlepoint.openExternal(result.authUrl);
-      setStatus(result.userCode
-        ? `Enter code ${result.userCode} in the browser.`
-        : runtime === "claude" ? "Complete the official Claude Code login in the Terminal window." : "Connection started in your browser.");
+      setStatus(runtime === "claude" ? "Complete the official Claude Code login in the Terminal window." : "Connection started in your browser.");
     } catch (error) { setStatus(error instanceof Error ? error.message : String(error)); }
   };
   const saveCredential = async () => {
@@ -328,20 +340,27 @@ function Settings({ close, configChanged, workspace }: { close(): void; configCh
       await loadCapabilities(query); configChanged();
     } catch (error) { setStatus(error instanceof Error ? error.message : String(error)); }
   };
-  const openRouter = providers?.accounts.find((account) => account.provider === "openrouter" && account.runtime === "api");
-  return <div className="modal-backdrop"><section className="settings-modal capabilities-settings">
+  const connections = [
+    { name: "ChatGPT", provider: "openai", runtime: "codex", description: "ChatGPT subscription" },
+    { name: "Claude", provider: "anthropic", runtime: "claude", description: "Claude subscription" },
+    { name: "OpenRouter", provider: "openrouter", runtime: "api", authName: "openrouter-api", description: "API models" },
+  ];
+  return <Modal label="Settings" close={close}><section className="settings-modal capabilities-settings">
     <header><h2>Settings</h2><div className="header-actions"><button onClick={() => void window.saddlepoint.chooseWorkspace()}>Workspace…</button><button onClick={close}>Close</button></div></header>
     <nav className="settings-tabs" aria-label="Settings sections">
       <button className={tab === "accounts" ? "selected" : ""} onClick={() => setTab("accounts")}>Accounts</button>
-      <button className={tab === "capabilities" ? "selected" : ""} onClick={() => setTab("capabilities")}>Capabilities</button>
-      <button className={tab === "configuration" ? "selected" : ""} onClick={() => setTab("configuration")}>Configuration</button>
+      <button className={tab === "capabilities" ? "selected" : ""} onClick={() => setTab("capabilities")}>Skills & tools</button>
+      <button className={tab === "configuration" ? "selected" : ""} onClick={() => setTab("configuration")}>Advanced</button>
     </nav>
     {tab === "accounts" && <div className="settings-page accounts-page">
-      <div className="settings-page-heading"><div><h3>Model providers</h3><p>Connect subscriptions or store named API credentials. Routes decide which account each task uses.</p></div><span>{providers?.models.length ?? 0} models available</span></div>
-      <div className="provider-cards">{providers?.accounts.map((account) => <article key={account.id}><header><span><StatusDot status={account.authenticated ? "completed" : "failed"} /><strong>{account.label}</strong></span><small>{account.authenticated ? "Connected" : "Not connected"}</small></header><p>{account.provider} · {account.runtime} · {account.authMethod ?? "No authentication"}</p></article>)}</div>
-      <div className="connection-cards"><article><h4>Codex subscription</h4><p>Use your official OpenAI Codex sign-in.</p><button onClick={() => void login("openai", "codex", "browser")}>Connect Codex</button></article><article><h4>Claude subscription</h4><p>Complete the official Claude Code login in a Terminal window.</p><button onClick={() => void login("anthropic", "claude")}>Open Claude login</button></article><article><h4>OpenRouter API</h4><p>Connect with OAuth; the generated key stays in macOS Keychain.</p><button onClick={() => void login("openrouter", "api", undefined, "openrouter-api")}>{openRouter?.authenticated ? "Reconnect OpenRouter" : "Connect OpenRouter"}</button></article></div>
-      <section className="credential-form"><div><h4>Automatic routing · Jev</h4><p>{routingStatus?.credentialConfigured ? "Ready to select models and thinking levels." : "Using configured routes until a Jev credential is connected."} Subscription models are preferred when adequate.</p></div><label><input type="checkbox" checked={(configObject?.adjudication as { enabled?: boolean } | undefined)?.enabled !== false} onChange={(event) => { if (configObject) void persistConfig({ ...configObject, adjudication: { ...(configObject.adjudication as Record<string, unknown> ?? {}), enabled: event.target.checked } }, "Automatic routing updated.").catch((error) => setStatus(String(error))); }} />Automatic routing</label><button onClick={() => setAuthName(String((configObject?.adjudication as { auth?: string } | undefined)?.auth ?? "typesafe-api"))}>Set Jev credential below</button></section>
-      <section className="credential-form"><div><h4>Named API credential</h4><p>Secrets stay in macOS Keychain; configuration stores only this name.</p></div><label>Name<input value={authName} onChange={(event) => setAuthName(event.target.value)} placeholder="openai-api" /></label><label>API key or token<input type="password" value={secret} onChange={(event) => setSecret(event.target.value)} placeholder="Stored in Keychain" /></label><button onClick={() => void saveCredential()}>Store credential</button></section>
+      <div className="settings-page-heading"><div><h3>Model providers</h3><p>Connect the accounts Saddlepoint can use.</p></div><span>{providers?.models.length ?? 0} models available</span></div>
+      <div className="connection-cards">{connections.map((connection) => {
+        const account = providers?.accounts.find((item) => item.provider === connection.provider && item.runtime === connection.runtime);
+        return <article key={connection.name}><header><h4>{connection.name}</h4><small><StatusDot status={account?.authenticated ? "completed" : "idle"} /> {account?.authenticated ? "Connected" : "Not connected"}</small></header><p>{account?.authenticated ? account.label : connection.description}</p><button onClick={() => void login(connection.provider, connection.runtime, connection.authName)}>{account?.authenticated ? "Reconnect" : "Connect"} {connection.name}</button></article>;
+      })}</div>
+      <section className="credential-form routing-settings"><div><h4>Automatic routing</h4><p>{routingStatus?.credentialConfigured ? "Jev connected." : "Connect Jev to choose a model for each task."} Subscription models are preferred when adequate.</p></div><label><input type="checkbox" checked={(configObject?.adjudication as { enabled?: boolean } | undefined)?.enabled !== false} onChange={(event) => { if (configObject) void persistConfig({ ...configObject, adjudication: { ...(configObject.adjudication as Record<string, unknown> ?? {}), enabled: event.target.checked } }, "Automatic routing updated.").catch((error) => setStatus(String(error))); }} />Automatic routing</label><button onClick={() => { setAuthName(String((configObject?.adjudication as { auth?: string } | undefined)?.auth ?? "typesafe-api")); document.getElementById("api-credentials")?.setAttribute("open", ""); }}>{routingStatus?.credentialConfigured ? "Update Jev key" : "Connect Jev"}</button></section>
+      {providers?.accounts.filter((account) => !connections.some((item) => item.provider === account.provider && item.runtime === account.runtime)).map((account) => <p key={account.id}><StatusDot status={account.authenticated ? "completed" : "idle"} /> {account.label} · {account.authenticated ? "Connected" : "Not connected"}</p>)}
+      <details id="api-credentials" className="credential-details"><summary>API credentials</summary><section className="credential-form"><div><h4>Store a credential</h4><p>Secrets stay in macOS Keychain; configuration stores only this name.</p></div><label>Name<input value={authName} onChange={(event) => setAuthName(event.target.value)} placeholder="openai-api" /></label><label>API key or token<input type="password" value={secret} onChange={(event) => setSecret(event.target.value)} placeholder="Stored in Keychain" /></label><button onClick={() => void saveCredential()}>Store credential</button></section></details>
     </div>}
     {tab === "capabilities" && <div className="settings-page capabilities-page">
       <div className="capabilities-toolbar"><div><h3>Skills and tools</h3><p>Skills add reusable instructions. Tools perform bounded actions and can come from Saddlepoint or MCP.</p></div><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search skills, tools, and MCP…" /></div>
@@ -358,9 +377,9 @@ function Settings({ close, configChanged, workspace }: { close(): void; configCh
       </div>
       <section className="mcp-section"><header><div><strong>MCP providers</strong><small>{catalog.mcpConnections.length} configured</small></div></header><div className="mcp-list">{catalog.mcpConnections.map((connection) => <article key={connection.server}><header><span><StatusDot status={connection.status === "connected" ? "completed" : connection.status === "connecting" ? "running" : "failed"} /><strong>{connection.server}</strong></span><span className="capability-badge">{connection.transport}</span></header><p>{connection.status}{connection.serverInfo ? ` · ${connection.serverInfo.name} ${connection.serverInfo.version}` : ""}</p><footer><span>{connection.catalog.tools} tools · {connection.catalog.resources} resources · {connection.catalog.prompts} prompts</span>{connection.enabled && <button onClick={() => void reconnect(connection)}>Reconnect</button>}</footer>{connection.error && <small className="inline-error">{connection.error}</small>}</article>)}{catalog.mcpConnections.length === 0 && <div className="empty">No MCP providers configured. Add one to make its tools discoverable.</div>}</div></section>
     </div>}
-    {tab === "configuration" && <div className="config-editor settings-page"><div className="settings-page-heading"><div><h3>Advanced configuration</h3><p>Use the guided Accounts and Capabilities screens for common changes. Edit JSON here for routes, OAuth, headers, and custom policies.</p></div></div><textarea spellCheck={false} value={config} onChange={(event) => setConfig(event.target.value)} /><div className="settings-footer"><small>{configPath ?? "saddlepoint.yaml will be created on save"}</small><button className="primary" onClick={() => void saveConfig()}>Save and reload</button></div></div>}
+    {tab === "configuration" && <div className="config-editor settings-page"><div className="settings-page-heading"><div><h3>Advanced configuration</h3><p>Model routes, budgets, and custom policies. Changes are validated before saving.</p></div></div><textarea spellCheck={false} value={config} onChange={(event) => setConfig(event.target.value)} /><div className="settings-footer"><small>{configPath ?? "saddlepoint.yaml will be created on save"}</small><button className="primary" onClick={() => void saveConfig()}>Save and reload</button></div></div>}
     {status && <footer className="settings-status">{status}</footer>}
-  </section></div>;
+  </section></Modal>;
 }
 
 type ProviderWorker = {
@@ -432,17 +451,17 @@ function AgentWorkCard({ agent, agents, workers, selected, onSelect }: { agent: 
   const agentWorkers = workers.filter((worker) => worker.parentAgentId === agent.id);
   const workerIds = new Set(agentWorkers.map((worker) => worker.id));
   const rootWorkers = agentWorkers.filter((worker) => !workerIds.has(worker.parentExternalId));
-  return <div className="agent-work-branch">
-    <button className={`agent-work-card ${selected === agent.id ? "selected" : ""}`} onClick={() => onSelect(agent.id)}>
+  return <li className="agent-work-branch">
+    <button className={`agent-work-card ${selected === agent.id ? "selected" : ""}`} aria-current={selected === agent.id ? "true" : undefined} onClick={() => onSelect(agent.id)}>
       <header><span><StatusDot status={agent.status} /><strong>{agent.role}</strong></span><small>{agent.status}</small></header>
       <p>{agent.task}</p>
       <footer><span>{agent.routingPinned ? "Manual" : "Auto"} · {agent.routeSnapshot?.model ?? agent.route} · {agent.routeSnapshot?.reasoning ?? "default thinking"}</span><span>{agent.taskList.length > 0 ? `${agent.taskList.filter((task) => task.status === "completed" || task.status === "skipped").length}/${agent.taskList.length} tasks` : `${agent.usage.inputTokens + agent.usage.outputTokens} tokens`}</span></footer>
     </button>
-    {(children.length > 0 || rootWorkers.length > 0) && <div className="agent-work-children">
+    {(children.length > 0 || rootWorkers.length > 0) && <ul className="agent-work-children">
       {children.map((child) => <AgentWorkCard key={child.id} agent={child} agents={agents} workers={workers} selected={selected} onSelect={onSelect} />)}
-      {rootWorkers.map((worker) => <ProviderWorkerCard key={worker.id} worker={worker} workers={agentWorkers} />)}
-    </div>}
-  </div>;
+      {rootWorkers.map((worker) => <li key={worker.id}><ProviderWorkerCard worker={worker} workers={agentWorkers} /></li>)}
+    </ul>}
+  </li>;
 }
 
 function ApprovalCard({ approval, agents, selectAgent, resolve }: { approval: Approval; agents: Agent[]; selectAgent(id: string): void; resolve(id: string, approved: boolean, plan: boolean, response?: unknown, alwaysApprove?: boolean): void }) {
@@ -511,8 +530,8 @@ function AgentDetail({ agent, agents, events, select, command, speak, isRoot }: 
   };
   return <section className="agent-detail">
     <header><strong>{agent.role}</strong><small><StatusDot status={agent.status} /> {agent.status} · attempt {agent.attempt}</small></header>
-    <div className="agent-lineage">{parent ? <button onClick={() => select(parent.id)}>↑ {parent.role}</button> : <span>Root Agent</span>}<span>→</span><strong>{agent.role}</strong>{children.length > 0 && <span>→</span>}{children.map((child) => <button key={child.id} onClick={() => select(child.id)}>↓ {child.role}</button>)}</div>
-    <section className="agent-assignment"><small>ASSIGNMENT</small><p>{agent.task}</p>{currentTask && <strong>Now: {currentTask.step}</strong>}</section>
+    {(parent || children.length > 0) && <div className="agent-lineage">{parent ? <button onClick={() => select(parent.id)}>↑ {parent.role}</button> : <span>Root Agent</span>}<span>→</span><strong>{agent.role}</strong>{children.length > 0 && <span>→</span>}{children.map((child) => <button key={child.id} onClick={() => select(child.id)}>↓ {child.role}</button>)}</div>}
+    <details className="agent-assignment" open={!isRoot}><summary>Assignment</summary><p>{agent.task}</p>{currentTask && <strong>Now: {currentTask.step}</strong>}</details>
     {agent.skills.length > 0 && <div className="running-skills"><small>ACTIVE SKILLS</small>{agent.skills.map((skill) => <span key={skill}>@{skill}</span>)}</div>}
     <div className="control-bar">
       {terminal.has(agent.status)
@@ -521,23 +540,22 @@ function AgentDetail({ agent, agents, events, select, command, speak, isRoot }: 
       <details className="more-actions"><summary>More</summary><div>
         <button onClick={() => { const route = prompt("Fork onto route (blank reuses the current route, or its configured replacement)", ""); if (route !== null) command("fork", route.trim() ? { route: route.trim() } : {}); }}>Fork</button>
         <button onClick={() => { const route = prompt("New route", agent.route); if (route) command("reassign", { route }); }}>Reassign</button>
-        {!isRoot && <button onClick={() => { const message = prompt("Steering message"); if (message) command("steer", { message }); }}>Steer</button>}
         {agent.worktree?.isolated && agent.worktree.status !== "removed" && <button onClick={() => command("merge", { target: "parent" })}>Merge worktree</button>}
         {agent.worktree?.status === "merged" && <button onClick={() => command("cleanup_worktree")}>Clean worktree</button>}
       </div></details>
     </div>
-    <div className="agent-facts"><span><small>MODEL</small><strong title={agent.route}>{agent.routeSnapshot?.model ?? agent.route} · {agent.routeSnapshot?.reasoning ?? "default thinking"}</strong></span><span><small>TOKENS</small><strong>{agent.usage.inputTokens + agent.usage.outputTokens}</strong></span><span><small>ELAPSED</small><strong>{duration}</strong></span><span><small>ACCESS</small><strong>{access}</strong></span><span><small>WORKSPACE</small><strong title={agent.workspace}>{agent.workspace.split("/").pop()}</strong></span><span><small>BUDGET</small><strong>{agent.budget.maxTokens ? `${agent.budget.maxTokens} tokens` : "Inherited"}</strong></span></div>
-    {agent.taskList.length > 0 && <section className="agent-task-list"><header><strong>Task list</strong><small>{agent.taskList.filter((task) => task.status === "completed" || task.status === "skipped").length}/{agent.taskList.length} closed</small></header><ol>{agent.taskList.map((task) => <li key={task.id} className={`task-${task.status}`}><span>{task.status === "completed" ? "✓" : task.status === "skipped" ? "–" : task.status === "in_progress" ? "▶" : "○"}</span><div><strong>{task.step}</strong><small>{task.status.replaceAll("_", " ")}{task.note ? ` · ${task.note}` : ""}</small></div></li>)}</ol></section>}
-    {agent.worktree && <details className="agent-metadata"><summary>Worktree and permissions</summary><dl><dt>Worktree</dt><dd>{agent.worktree.status}{agent.worktree.branch ? ` · ${agent.worktree.branch}` : ""}</dd><dt>Tools</dt><dd>{agent.permission.tools.length} allowed</dd><dt>Write roots</dt><dd>{agent.permission.writePaths.join(", ") || "None"}</dd><dt>Network</dt><dd>{agent.permission.networkHosts.join(", ") || "None"}</dd></dl></details>}
-    {agent.routingDecision?.adjudication && <details className="agent-activity"><summary>{agent.routingPinned ? "Manual route" : "Automatic routing"} · {agent.routingDecision.adjudication.reason}</summary><p>{agent.routingDecision.adjudication.model} · {agent.routingDecision.adjudication.durationMs} ms{agent.routingDecision.adjudication.confidence !== undefined ? ` · ${Math.round(agent.routingDecision.adjudication.confidence * 100)}% selection confidence` : ""}{agent.routingDecision.adjudication.intelligence !== undefined ? ` · reasoning demand ${agent.routingDecision.adjudication.intelligence.toFixed(1)}/3` : ""}</p><pre>{JSON.stringify(agent.routingDecision.adjudication, null, 2)}</pre></details>}
+    <details className="agent-metadata"><summary>Model & usage</summary><div className="agent-facts"><span><small>MODEL</small><strong title={agent.route}>{agent.routeSnapshot?.model ?? agent.route} · {agent.routeSnapshot?.reasoning ?? "default thinking"}</strong></span><span><small>TOKENS</small><strong>{(agent.usage.inputTokens + agent.usage.outputTokens).toLocaleString()}</strong></span><span><small>ELAPSED</small><strong>{duration}</strong></span><span><small>ACCESS</small><strong>{access}</strong></span><span><small>WORKSPACE</small><strong title={agent.workspace}>{agent.workspace.split("/").pop()}</strong></span><span><small>BUDGET</small><strong>{agent.budget.maxTokens ? `${agent.budget.maxTokens.toLocaleString()} tokens` : "No token cap"}</strong></span></div></details>
+    {agent.taskList.length > 0 && <details className="agent-task-list" open={Boolean(currentTask)}><summary><strong>Steps</strong><small>{agent.taskList.filter((task) => task.status === "completed" || task.status === "skipped").length}/{agent.taskList.length} done</small></summary><ol>{agent.taskList.map((task) => <li key={task.id} className={`task-${task.status}`}><span>{task.status === "completed" ? "✓" : task.status === "skipped" ? "–" : task.status === "in_progress" ? "▶" : "○"}</span><div><strong>{task.step}</strong><small>{task.status.replaceAll("_", " ")}{task.note ? ` · ${task.note}` : ""}</small></div></li>)}</ol></details>}
+    <details className="agent-metadata"><summary>Permissions & workspace</summary><dl><dt>Worktree</dt><dd>{agent.worktree?.status ?? "Shared workspace"}{agent.worktree?.branch ? ` · ${agent.worktree.branch}` : ""}</dd><dt>Tools</dt><dd>{agent.permission.tools.length} allowed</dd><dt>Write roots</dt><dd>{agent.permission.writePaths.join(", ") || "None"}</dd><dt>Network</dt><dd>{agent.permission.networkHosts.join(", ") || "None"}</dd></dl></details>
+    {agent.routingDecision?.adjudication && <details className="agent-activity"><summary>Routing decision</summary><p>{agent.routingDecision.adjudication.reason}</p><p>{agent.routingDecision.adjudication.model} · {agent.routingDecision.adjudication.durationMs} ms{agent.routingDecision.adjudication.confidence !== undefined ? ` · ${Math.round(agent.routingDecision.adjudication.confidence * 100)}% selection confidence` : ""}{agent.routingDecision.adjudication.intelligence !== undefined ? ` · reasoning demand ${agent.routingDecision.adjudication.intelligence.toFixed(1)}/3` : ""}</p><pre>{JSON.stringify(agent.routingDecision.adjudication, null, 2)}</pre></details>}
     {(agent.pendingInputs?.length ?? 0) > 0 && <p>{agent.pendingInputs!.length} message(s) queued for the next turn.</p>}
-    {activity.length > 0 && <details className="agent-activity" open={!terminal.has(agent.status)}><summary>Recent activity · {activity.length}</summary><ol>{activity.map((event) => <li key={event.id}><time>{new Date(event.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}</time><span><strong>{event.kind.replaceAll(".", " ")}</strong><small>{eventSummary(event)}</small></span></li>)}</ol></details>}
-    {agent.output && <details className="agent-result" open={!isRoot && terminal.has(agent.status)}><summary>Result</summary><div><button className="text-button" onClick={() => speak(agent.output!)}>Read aloud</button><pre>{agent.output}</pre></div></details>}
+    {activity.length > 0 && <details className="agent-activity"><summary>Recent activity · {activity.length}</summary><ol>{activity.map((event) => <li key={event.id}><time>{new Date(event.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}</time><span><strong>{event.kind.replaceAll(".", " ")}</strong><small>{eventSummary(event)}</small></span></li>)}</ol></details>}
+    {agent.output && !isRoot && <details className="agent-result" open={!isRoot && terminal.has(agent.status)}><summary>Result</summary><div><button className="text-button" onClick={() => speak(agent.output!)}>Read aloud</button><pre>{agent.output}</pre></div></details>}
     {agent.error && <div className="error-box">{agent.error}</div>}
   </section>;
 }
 
-function OrchestrationPanel({ agents, root, selected, events, select, command, speak }: {
+function OrchestrationPanel({ agents, root, selected, events, select, command, speak, close }: {
   agents: Agent[];
   root?: Agent;
   selected?: Agent;
@@ -545,14 +563,15 @@ function OrchestrationPanel({ agents, root, selected, events, select, command, s
   select(id: string): void;
   command(type: string, extra?: object): void;
   speak(text: string): void;
+  close(): void;
 }) {
   const workers = orchestrationWorkers(events);
   const activeAgents = agents.filter((agent) => ["queued", "running", "waiting_tool", "waiting_approval", "paused"].includes(agent.status)).length;
-  return <aside className="orchestration-panel panel">
-    <header className="orchestration-header"><h2>Agents</h2><div className="orchestration-counts"><span>{agents.length} total{workers.length > 0 && ` · ${workers.length} provider workers`}</span>{activeAgents > 0 && <strong>{activeAgents} active</strong>}</div></header>
-    <div className="work-map">
-      {root ? <AgentWorkCard agent={root} agents={agents} workers={workers} selected={selected?.id} onSelect={select} /> : <div className="empty center">Waiting for the root agent.</div>}
-    </div>
+  return <aside id="agent-inspector" className="orchestration-panel panel" aria-label="Agent inspector">
+    <header className="orchestration-header"><h2>Agents</h2><div className="orchestration-counts"><span>{agents.length} total{workers.length > 0 && ` · ${workers.length} provider workers`}</span>{activeAgents > 0 && <strong>{activeAgents} active</strong>}</div><button className="icon-button" aria-label="Close agent inspector" onClick={close}>×</button></header>
+    <nav className="work-map" aria-label="Agent hierarchy"><ul className="agent-tree">
+      {agents.filter((agent) => !agent.parentId || !agents.some((parent) => parent.id === agent.parentId)).map((agent) => <AgentWorkCard key={agent.logicalId} agent={agent} agents={agents} workers={workers} selected={selected?.id} onSelect={select} />)}
+    </ul>{agents.length === 0 && <div className="empty center">Agents will appear here.</div>}</nav>
     {selected && <AgentDetail agent={selected} agents={agents} events={events} select={select} isRoot={selected.id === root?.id} command={command} speak={speak} />}
   </aside>;
 }
@@ -567,13 +586,39 @@ const workStyles: Array<{ id: WorkStyle; name: string; description: string }> = 
   { id: "custom", name: "Custom", description: "Use the exact policy and limits below." },
 ];
 
+function modelLabel(model: AvailableModelRoute | undefined, fallback: string): string {
+  const effort = model?.routingMetadata?.defaultReasoning;
+  return `${model?.displayName ?? fallback}${effort ? ` · ${effort}` : ""}`;
+}
+
+function matchesModel(model: AvailableModelRoute, query: string): boolean {
+  const text = `${modelLabel(model, model.model)} ${model.model} ${model.provider} ${model.runtime} ${model.source === "configured" ? model.route : ""}`.toLowerCase();
+  return !model.hidden && query.split(/\s+/).every((word) => text.includes(word));
+}
+
+function ComposerToolbar({ model, approval, chooseModel, setApproval, children }: {
+  model: string;
+  approval: ApprovalMode;
+  chooseModel(): void;
+  setApproval?(value: ApprovalMode): void;
+  children: React.ReactNode;
+}) {
+  return <div className="composer-toolbar">
+    <button className="model-chip" title={model} aria-label={`Model: ${model}`} onClick={chooseModel}>{model} <span>⌄</span></button>
+    {setApproval ? <select aria-label="Approval policy" title="Permission changes apply when you send" className={approval === "unrestricted" ? "unrestricted-access" : ""} value={approval} onChange={(event) => setApproval(event.target.value as ApprovalMode)}>
+      <option value="contained">Contained access</option><option value="strict">Ask every time</option><option value="unrestricted">Always approve</option>
+    </select> : <span className="inherited-access" title="Subagents retain their assigned permissions">{approval === "unrestricted" ? "Always approve" : approval === "strict" ? "Ask every time" : "Contained access"}</span>}
+    <details className="composer-more"><summary>Options</summary><div onClick={(event) => { if ((event.target as HTMLElement).closest("button")) event.currentTarget.parentElement?.removeAttribute("open"); }}>{children}</div></details>
+  </div>;
+}
+
 function NewTaskComposer({ workspace, workflows, options, capabilities, submit, startWorkflow }: {
   workspace: string;
   workflows: Array<{ id: string; description?: string }>;
   options: HarnessOptions;
   capabilities: CapabilityCatalog;
-  submit(input: { prompt: string; profile: TaskProfileRequest; capabilityMode: CapabilityMode; routingProfile: string; rootRoute?: string; skills: string[]; tools: string[]; approvalMode: ApprovalMode; allowSecrets: string[]; images: string[]; workspace: string; orchestration: OrchestrationPolicy }): void;
-  startWorkflow(id: string, args: unknown, profile: Exclude<TaskProfileRequest, "auto">, capabilityMode: CapabilityMode, routingProfile: string, rootRoute: string | undefined, skills: string[], tools: string[], approvalMode: ApprovalMode, allowSecrets: string[], workspace: string): void;
+  submit(input: { prompt: string; profile: TaskProfileRequest; capabilityMode: CapabilityMode; routingProfile: string; rootRoute?: string; skills: string[]; tools: string[]; approvalMode: ApprovalMode; allowSecrets: string[]; images: string[]; workspace: string; orchestration: OrchestrationPolicy }): Promise<void>;
+  startWorkflow(id: string, args: unknown, profile: Exclude<TaskProfileRequest, "auto">, capabilityMode: CapabilityMode, routingProfile: string, rootRoute: string | undefined, skills: string[], tools: string[], approvalMode: ApprovalMode, allowSecrets: string[], workspace: string): Promise<void>;
 }) {
   const defaults = options.orchestration ?? { planning: "auto", evaluation: "auto", delegation: "auto", maxDepth: 3, maxChildrenPerAgent: 4, maxAgentsPerSession: 32 };
   const profileNames = Object.keys(options.profiles);
@@ -604,6 +649,7 @@ function NewTaskComposer({ workspace, workflows, options, capabilities, submit, 
   const [paletteIndex, setPaletteIndex] = useState(0);
   const [mentionIndex, setMentionIndex] = useState(0);
   const [listening, setListening] = useState(false);
+  const [launching, setLaunching] = useState(false);
   const [error, setError] = useState("");
   const [sessionWorkspace, setSessionWorkspace] = useState(workspace);
 
@@ -636,7 +682,7 @@ function NewTaskComposer({ workspace, workflows, options, capabilities, submit, 
   const needle = pickerQuery.trim().toLowerCase();
   const matchingTools = capabilities.tools.filter((tool) => tool.enabled && (!needle || `${tool.name} ${tool.description} ${tool.source}`.toLowerCase().includes(needle)));
   const matchingSkills = capabilities.skills.filter((skill) => skill.active && (!needle || `${skill.name} ${skill.description ?? ""} ${skill.source}`.toLowerCase().includes(needle)));
-  const matchingModels = availableModels.filter((model) => !needle || `${model.displayName} ${model.model} ${model.provider} ${model.runtime} ${model.route}`.toLowerCase().includes(needle));
+  const matchingModels = availableModels.filter((model) => matchesModel(model, needle));
   const matchingRoutingProfiles = profileNames.filter((name) => !needle || `${name} ${options.profiles[name]?.defaultRoute ?? ""}`.toLowerCase().includes(needle));
   const matchingWorkflows = workflows.filter((item) => !needle || `${item.id} ${item.description ?? ""}`.toLowerCase().includes(needle));
 
@@ -711,30 +757,35 @@ function NewTaskComposer({ workspace, workflows, options, capabilities, submit, 
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
     finally { setListening(false); }
   };
-  const launch = () => {
+  const launch = async () => {
+    if (launching) return;
     setError("");
     if (!sessionWorkspace) { setError("Choose a workspace before starting."); return; }
     if (!routingProfile) { setError("Configure at least one routing profile before starting."); return; }
     const allowSecrets = [...new Set(secretGrants.split(/[\s,]+/).map((name) => name.trim()).filter(Boolean))];
     const invalidSecret = allowSecrets.find((name) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name));
     if (invalidSecret) { setError(`Environment grant '${invalidSecret}' is not a valid variable name.`); return; }
-    if (workflow) {
-      try {
-        startWorkflow(workflow, JSON.parse(workflowArgs), previewProfile, capabilityMode, routingProfile, rootRoute || undefined, selectedSkills, selectedTools, approvalMode, allowSecrets, sessionWorkspace);
-      } catch (reason) { setError(`Workflow arguments must be valid JSON: ${reason instanceof Error ? reason.message : String(reason)}`); return; }
-    } else {
-      if (!taskPrompt.trim()) { setError("Describe what Saddlepoint should accomplish."); return; }
-      submit({ prompt: taskPrompt, profile, capabilityMode, routingProfile, rootRoute: rootRoute || undefined, skills: selectedSkills, tools: selectedTools, approvalMode, allowSecrets, images, workspace: sessionWorkspace, orchestration: { planning, evaluation, delegation, maxDepth, maxChildrenPerAgent: maxChildren, maxAgentsPerSession: maxAgents } });
-    }
-    setTaskPrompt(""); setCursor(0); clearOverrides();
+    if (!workflow && !taskPrompt.trim()) { setError("Describe what Saddlepoint should accomplish."); return; }
+    setLaunching(true);
+    try {
+      if (workflow) {
+        let args: unknown;
+        try { args = JSON.parse(workflowArgs); } catch { throw new Error("Workflow arguments must be valid JSON."); }
+        await startWorkflow(workflow, args, previewProfile, capabilityMode, routingProfile, rootRoute || undefined, selectedSkills, selectedTools, approvalMode, allowSecrets, sessionWorkspace);
+      } else {
+        await submit({ prompt: taskPrompt, profile, capabilityMode, routingProfile, rootRoute: rootRoute || undefined, skills: selectedSkills, tools: selectedTools, approvalMode, allowSecrets, images, workspace: sessionWorkspace, orchestration: { planning, evaluation, delegation, maxDepth, maxChildrenPerAgent: maxChildren, maxAgentsPerSession: maxAgents } });
+      }
+      setTaskPrompt(""); setCursor(0); clearOverrides();
+    } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
+    finally { setLaunching(false); }
   };
 
-  const pickerPanel = picker && <div className="composer-picker">
-    <header><div><strong>{picker === "env" ? "Environment grants" : picker === "limits" ? "Agent limits" : `Choose ${picker}`}</strong><small>{picker === "tools" || picker === "skills" ? "Selections use Custom capabilities." : "Applies to this submission only."}</small></div><button onClick={() => { setPicker(undefined); setPickerQuery(""); focusPrompt(); }}>Done</button></header>
+  const pickerPanel = picker && <div className="composer-picker" onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); setPicker(undefined); focusPrompt(); } }}>
+    <header><div><strong>{picker === "env" ? "Environment grants" : picker === "limits" ? "Agent limits" : `Choose ${picker}`}</strong><small>{picker === "tools" || picker === "skills" ? "Choose what this task can use." : "Applies to this task."}</small></div><button onClick={() => { setPicker(undefined); setPickerQuery(""); focusPrompt(); }}>Done</button></header>
     {["tools", "skills", "model", "routing", "workflow"].includes(picker) && <input autoFocus type="search" value={pickerQuery} onChange={(event) => setPickerQuery(event.target.value)} placeholder={`Search ${picker}…`} />}
     {picker === "tools" && <div className="composer-picker-list">{matchingTools.map((tool) => <label key={tool.name}><input type="checkbox" checked={selectedTools.includes(tool.name)} onChange={() => { setCapabilityMode("custom"); setSelectedTools((current) => current.includes(tool.name) ? current.filter((item) => item !== tool.name) : [...current, tool.name]); }} /><span><strong>{tool.name}</strong><small>{tool.description}</small></span></label>)}</div>}
     {picker === "skills" && <div className="composer-picker-list">{matchingSkills.map((skill) => <label key={skill.path}><input type="checkbox" checked={selectedSkills.includes(skill.name)} onChange={() => { setCapabilityMode("custom"); setSelectedSkills((current) => current.includes(skill.name) ? current.filter((item) => item !== skill.name) : [...current, skill.name]); }} /><span><strong>@{skill.name}</strong><small>{skill.description ?? skill.source}</small></span></label>)}</div>}
-    {picker === "model" && <div className="composer-picker-list"><button className={!rootRoute ? "selected" : ""} onClick={() => { setRootRoute(""); setPicker(undefined); }}>Auto · Jev <small>Fallback: {selectedProfile?.defaultRoute}</small></button>{matchingModels.map((model) => <button key={model.route} className={rootRoute === model.route ? "selected" : ""} onClick={() => { setRootRoute(model.route); setPicker(undefined); }}><strong>{model.displayName}</strong><small>{model.provider}/{model.runtime} · {model.route}</small></button>)}</div>}
+    {picker === "model" && <div className="composer-picker-list"><button className={!rootRoute ? "selected" : ""} onClick={() => { setRootRoute(""); setPicker(undefined); }}>Auto · Jev <small>Fallback: {selectedProfile?.defaultRoute}</small></button>{matchingModels.map((model) => <button key={model.route} title={model.route} className={rootRoute === model.route ? "selected" : ""} onClick={() => { setRootRoute(model.route); setPicker(undefined); }}><strong>{modelLabel(model, model.route)}</strong><small>{model.provider} · {model.runtime === "api" ? "API" : model.runtime}{model.source === "configured" ? ` · ${model.route}` : ""}</small></button>)}</div>}
     {picker === "routing" && <div className="composer-picker-list">{matchingRoutingProfiles.map((name) => <button key={name} className={routingProfile === name ? "selected" : ""} onClick={() => { setRoutingProfile(name); setRootRoute(""); setPicker(undefined); }}><strong>{name}</strong><small>{options.profiles[name]?.defaultRoute}</small></button>)}</div>}
     {picker === "workflow" && <div className="composer-picker-list">{matchingWorkflows.map((item) => <button key={item.id} onClick={() => { setWorkflow(item.id); setWorkflowArgs("{}"); setPicker(undefined); }}><strong>{item.id}</strong><small>{item.description ?? "Workflow"}</small></button>)}{matchingWorkflows.length === 0 && <small className="empty">No matching workflows.</small>}</div>}
     {picker === "workstyle" && <div className="composer-picker-list">{workStyles.map((style) => <button key={style.id} className={workStyle === style.id ? "selected" : ""} onClick={() => { chooseWorkStyle(style.id); if (style.id !== "custom") setPicker(undefined); }}><strong>{style.name}</strong><small>{style.description}</small></button>)}</div>}
@@ -748,16 +799,14 @@ function NewTaskComposer({ workspace, workflows, options, capabilities, submit, 
       {capabilityMode !== "default" && <span>Capabilities · {capabilityMode}<button onClick={() => { setCapabilityMode("default"); setSelectedTools([]); }}>×</button></span>}
       {selectedSkills.map((name) => <span key={`skill-${name}`}>@{name}<button onClick={() => removeSkill(name)}>×</button></span>)}
       {selectedTools.map((name) => <span key={`tool-${name}`}>{name}<button onClick={() => setSelectedTools((current) => current.filter((item) => item !== name))}>×</button></span>)}
-      {approvalMode !== "contained" && <span className={approvalMode === "unrestricted" ? "dangerous-chip" : ""}>{approvalMode === "strict" ? "Ask every time" : "Dangerous"}<button onClick={() => setApprovalMode("contained")}>×</button></span>}
       {routingProfile !== defaultRouting && <span>Routing · {routingProfile}<button onClick={() => { setRoutingProfile(defaultRouting); setRootRoute(""); }}>×</button></span>}
-      {rootRoute && <span>Model · {selectedModel?.displayName ?? rootRoute}<button onClick={() => setRootRoute("")}>×</button></span>}
       {workStyle !== "automatic" && <span>Work style · {workStyle}<button onClick={() => chooseWorkStyle("automatic")}>×</button></span>}
       {secretGrants.trim() && <span>Environment · {secretGrants.split(/[\s,]+/).filter(Boolean).length}<button onClick={() => setSecretGrants("")}>×</button></span>}
       {workflow && <span>Workflow · {workflow}<button onClick={() => { setWorkflow(""); setWorkflowArgs("{}"); }}>×</button></span>}
     </div></div>
     <div className="task-prompt-wrap">
       {images.length > 0 && <div className="attachments">{images.map((image) => <span key={image}>▧ {image.split("/").pop()} <button onClick={() => setImages((current) => current.filter((item) => item !== image))}>×</button></span>)}</div>}
-      <textarea ref={promptRef} autoFocus value={taskPrompt} onChange={(event) => { setTaskPrompt(event.target.value); setCursor(event.target.selectionStart); }} onSelect={(event) => setCursor(event.currentTarget.selectionStart)} placeholder="Describe what you want Saddlepoint to accomplish…" onKeyDown={(event) => {
+      <textarea aria-label="Task" ref={promptRef} autoFocus value={taskPrompt} onChange={(event) => { setTaskPrompt(event.target.value); setCursor(event.target.selectionStart); }} onSelect={(event) => setCursor(event.currentTarget.selectionStart)} placeholder="What would you like to do?" onKeyDown={(event) => {
         if (commandFragment && paletteCommands.length > 0 && event.key === "ArrowDown") { event.preventDefault(); setPaletteIndex((current) => (current + 1) % paletteCommands.length); return; }
         if (commandFragment && paletteCommands.length > 0 && event.key === "ArrowUp") { event.preventDefault(); setPaletteIndex((current) => (current - 1 + paletteCommands.length) % paletteCommands.length); return; }
         if (commandFragment && paletteCommands.length > 0 && event.key === "Enter" && !event.metaKey && !event.ctrlKey) { event.preventDefault(); applyCommand(paletteCommands[paletteIndex]?.id ?? paletteCommands[0]!.id); return; }
@@ -765,7 +814,7 @@ function NewTaskComposer({ workspace, workflows, options, capabilities, submit, 
         if (mentionSuggestions.length > 0 && event.key === "ArrowUp") { event.preventDefault(); setMentionIndex((current) => (current - 1 + mentionSuggestions.length) % mentionSuggestions.length); return; }
         if (mentionSuggestions.length > 0 && event.key === "Enter" && !event.metaKey && !event.ctrlKey) { event.preventDefault(); insertSkillMention(mentionSuggestions[mentionIndex] ?? mentionSuggestions[0]!); return; }
         if (event.key === "Escape") { setPicker(undefined); if (commandFragment) setTaskPrompt(removeComposerCommandFragment(taskPrompt, commandFragment)); return; }
-        if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); launch(); }
+        if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void launch(); }
       }} />
       {commandFragment && <div className="command-palette">{paletteCommands.length > 0 ? ["Profile", "Capabilities", "Access", "Execution"].map((group) => {
         const commands = paletteCommands.filter((command) => command.group === group);
@@ -774,7 +823,12 @@ function NewTaskComposer({ workspace, workflows, options, capabilities, submit, 
       {mentionSuggestions.length > 0 && <div className="skill-mentions">{mentionSuggestions.map((skill, index) => <button key={skill.path} className={mentionIndex === index ? "selected" : ""} onMouseDown={(event) => event.preventDefault()} onClick={() => insertSkillMention(skill)}><strong>@{skill.name}</strong><small>{skill.description ?? "Reusable workspace instructions"}</small></button>)}</div>}
       {pickerPanel}
       {workflow && <div className="workflow-arguments"><header><strong>{workflow}</strong><small>{selectedWorkflow?.description}</small></header><label>Arguments (JSON)<textarea spellCheck={false} value={workflowArgs} onChange={(event) => setWorkflowArgs(event.target.value)} /></label></div>}
-      <div className="composer-footer"><span><kbd>/</kbd> commands · <kbd>@</kbd> skills</span><div><button onClick={() => void attach()}>Attach</button><button className={listening ? "recording" : ""} onClick={() => void dictate()}>{listening ? "Listening…" : "Dictate"}</button><button className="send" disabled={workflow ? false : !taskPrompt.trim()} onClick={launch}>Start <kbd>⌘↵</kbd></button></div></div>
+      <div className="composer-footer"><ComposerToolbar model={rootRoute ? modelLabel(selectedModel, rootRoute) : "Auto · Jev"} approval={approvalMode} chooseModel={() => { setPickerQuery(""); setPicker("model"); }} setApproval={setApprovalMode}>
+        <button onClick={() => void attach()}>Attach image</button><button onClick={() => void dictate()} disabled={listening}>{listening ? "Listening…" : "Dictate"}</button>
+        {(["skills", "tools", "workstyle", "workflow", "routing", "limits", "env"] as const).map((item) => <button key={item} onClick={() => { setPickerQuery(""); setPicker(item); }}>{({ skills: "Skills", tools: "Tools", workstyle: "Work style", workflow: "Workflow", routing: "Routing profile", limits: "Agent limits", env: "Environment grants" })[item]}</button>)}
+        <label>Task mode<select value={profile} onChange={(event) => setProfile(event.target.value as TaskProfileRequest)}>{["auto", "general", "code", "research", "plan"].map((value) => <option key={value} value={value}>{value === "auto" ? "Automatic" : value}</option>)}</select></label>
+        <button onClick={clearOverrides}>Reset options</button>
+      </ComposerToolbar><button className="send" disabled={launching || (!workflow && !taskPrompt.trim())} onClick={() => void launch()}>{launching ? "Starting…" : "Start task"} <kbd>⌘↵</kbd></button></div>
     </div>
     {error && <small className="composer-error">{error}</small>}
   </div>;
@@ -790,9 +844,11 @@ interface FollowupDraft {
   approvalMode?: ApprovalMode;
 }
 
-function Conversation({ session, root, agents, events, approvals, capabilities, models, profiles, send, selectAgent, resolve }: {
+function Conversation({ session, agent, isRoot, active, agents, events, approvals, capabilities, models, profiles, send, selectAgent, resolve }: {
   session: Session;
-  root?: Agent;
+  agent?: Agent;
+  isRoot: boolean;
+  active: boolean;
   agents: Agent[];
   events: HarnessEvent[];
   approvals: Approval[];
@@ -822,13 +878,13 @@ function Conversation({ session, root, agents, events, approvals, capabilities, 
   const stickToBottom = useRef(true);
   const input = useRef<HTMLTextAreaElement>(null);
   const commandFragment = composerCommandFragment(message, cursor);
-  const paletteCommands = commandFragment ? composerCommandMatches(commandFragment.query, "followup") : [];
-  const mentionFragment = commandFragment ? null : composerSkillMentionFragment(message, cursor);
+  const paletteCommands = commandFragment ? composerCommandMatches(commandFragment.query, "followup").filter((command) => isRoot || ["model", "attach", "reset"].includes(command.id)) : [];
+  const mentionFragment = commandFragment || !isRoot ? null : composerSkillMentionFragment(message, cursor);
   const mentionSuggestions = mentionFragment ? capabilities.skills
     .filter((skill) => skill.active && (!mentionFragment.query || `${skill.name} ${skill.description ?? ""}`.toLowerCase().includes(mentionFragment.query)))
     .slice(0, 6) : [];
   const selectedProfile = profiles[session.routingProfile];
-  const availableModels = models.filter((model) => model.route === root?.route
+  const availableModels = models.filter((model) => model.route === agent?.route
     || !selectedProfile?.allowedRoutes.length
     || selectedProfile.allowedRoutes.includes(model.route)
     || selectedProfile.allowedRoutes.includes(model.templateRoute)
@@ -836,7 +892,7 @@ function Conversation({ session, root, agents, events, approvals, capabilities, 
   const needle = pickerQuery.trim().toLowerCase();
   const matchingTools = capabilities.tools.filter((tool) => tool.enabled && (!needle || `${tool.name} ${tool.description} ${tool.source}`.toLowerCase().includes(needle)));
   const matchingSkills = capabilities.skills.filter((skill) => skill.active && (!needle || `${skill.name} ${skill.description ?? ""} ${skill.source}`.toLowerCase().includes(needle)));
-  const matchingModels = availableModels.filter((model) => !needle || `${model.displayName} ${model.model} ${model.provider} ${model.runtime} ${model.route}`.toLowerCase().includes(needle));
+  const matchingModels = availableModels.filter((model) => matchesModel(model, needle));
   useEffect(() => setPaletteIndex(0), [commandFragment?.query]);
   useEffect(() => setMentionIndex(0), [mentionFragment?.query]);
   const focusInput = (position?: number) => window.setTimeout(() => {
@@ -885,39 +941,10 @@ function Conversation({ session, root, agents, events, approvals, capabilities, 
     setSelectedSkills((current) => current.filter((item) => item !== name));
     setMessage((current) => current.replace(new RegExp(`(^|\\s)@${name.replace(/[.*+?^${}()|[\\]\\]/g, "\\$&")}\\b`, "gi"), "$1").replace(/ {2,}/g, " "));
   };
-  const rootFamily = new Set(root ? [root.id, ...events.filter((event) => event.sessionId === session.id && event.agentId && event.kind === "agent.created" && (event.payload.agent as Agent | undefined)?.logicalId === root.logicalId).map((event) => event.agentId!)] : []);
-  const entries: Array<{ id: string; role: "user" | "assistant" | "system"; text: string; messageId?: string; phase?: string; createdAt: string }> = [{ id: `prompt-${session.id}`, role: "user", text: session.prompt, createdAt: session.createdAt }];
-  const conversationEvents = events.filter((item) => item.sessionId === session.id && (!item.agentId || rootFamily.has(item.agentId)));
-  const agentsWithDeltas = new Set(conversationEvents.filter((event) => event.kind === "agent.delta" && event.agentId && event.payload.delta).map((event) => event.agentId!));
-  for (const event of conversationEvents) {
-    if (event.kind === "agent.delta" && event.agentId && rootFamily.has(event.agentId)) {
-      const delta = String(event.payload.delta ?? "");
-      const messageId = typeof event.payload.messageId === "string" ? event.payload.messageId : undefined;
-      const phase = typeof event.payload.phase === "string" ? event.payload.phase : undefined;
-      const previous = entries.at(-1);
-      const legacyGap = previous ? new Date(event.createdAt).getTime() - new Date(previous.createdAt).getTime() > 1_500 : false;
-      const sameMessage = previous?.role === "assistant"
-        && previous.id.startsWith(`live-${event.agentId}-`)
-        && (messageId ? previous.messageId === messageId : !previous.messageId && !legacyGap);
-      if (sameMessage) {
-        previous.text += delta;
-        previous.createdAt = event.createdAt;
-      } else if (delta) entries.push({ id: `live-${event.agentId}-${messageId ?? event.id}`, role: "assistant", text: delta, messageId, phase, createdAt: event.createdAt });
-    }
-    if (event.kind === "agent.steered" && event.payload.message) {
-      const attached = Array.isArray(event.payload.images)
-        ? (event.payload.images as Array<{ title?: string }>).map((image) => image.title).filter(Boolean)
-        : [];
-      entries.push({ id: event.id, role: "user", text: `${String(event.payload.message)}${attached.length ? `\nAttached: ${attached.join(", ")}` : ""}`, createdAt: event.createdAt });
-    }
-    if (event.kind === "agent.completed" && event.payload.output && (!event.agentId || !agentsWithDeltas.has(event.agentId))) {
-      entries.push({ id: event.id, role: "assistant", text: String(event.payload.output), phase: "final_answer", createdAt: event.createdAt });
-    }
-    if (event.kind === "agent.failed" && event.payload.error) entries.push({ id: event.id, role: "system", text: `Agent failed: ${String(event.payload.error)}`, createdAt: event.createdAt });
-  }
+  const entries = agent ? agentConversation(session, agent, agents, events) : [];
   const submitMessage = async () => {
     const value = message.trim();
-    if ((!value && images.length === 0) || !root || sending) return;
+    if ((!value && images.length === 0) || !agent || sending) return;
     setSending(true);
     setError("");
     try {
@@ -936,43 +963,57 @@ function Conversation({ session, root, agents, events, approvals, capabilities, 
       setError(reason instanceof Error ? reason.message : String(reason));
     } finally { setSending(false); }
   };
-  const hiddenCount = showAll ? 0 : Math.max(0, entries.length - 40);
-  const visibleEntries = hiddenCount > 0 ? entries.slice(hiddenCount) : entries;
+  const groups = conversationGroups(entries);
+  const hiddenCount = showAll ? 0 : Math.max(0, groups.length - 24);
+  const visibleGroups = groups.slice(hiddenCount);
+  const renderEntry = (entry: ConversationEntry) => <div key={entry.id} className={`conversation-message ${entry.role}`}>
+    <strong>{entry.role === "user" ? "You" : entry.role === "assistant" ? isRoot ? "Saddlepoint" : agent?.role ?? "Agent" : "System"}</strong>
+    <div className={`conversation-content ${entry.role === "assistant" ? "markdown" : "plain"}`}>
+      {entry.role === "assistant" ? <MarkdownContent text={entry.text} /> : entry.text}
+    </div>
+  </div>;
   const tailLength = entries.at(-1)?.text.length ?? 0;
   useEffect(() => {
     const element = thread.current;
-    if (element && stickToBottom.current) element.scrollTop = element.scrollHeight;
-  }, [entries.length, tailLength, approvals.length]);
-  const pickerPanel = picker && <div className="composer-picker conversation-picker">
-    <header><div><strong>Choose {picker}</strong><small>{picker === "model" ? "Applies to the next completed-response turn." : "Selections update this conversation when sent."}</small></div><button onClick={() => { setPicker(undefined); setPickerQuery(""); focusInput(); }}>Done</button></header>
+    if (active && element && stickToBottom.current) element.scrollTop = element.scrollHeight;
+  }, [active, entries.length, tailLength, approvals.length]);
+  const pickerPanel = picker && <div className="composer-picker conversation-picker" onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); setPicker(undefined); focusInput(); } }}>
+    <header><div><strong>Choose {picker}</strong><small>{picker === "model" ? "Applies when you send your next message." : "Selections update this conversation when sent."}</small></div><button onClick={() => { setPicker(undefined); setPickerQuery(""); focusInput(); }}>Done</button></header>
     <input autoFocus type="search" value={pickerQuery} onChange={(event) => setPickerQuery(event.target.value)} placeholder={`Search ${picker}…`} />
     {picker === "tools" && <div className="composer-picker-list">{matchingTools.map((tool) => <label key={tool.name}><input type="checkbox" checked={selectedTools.includes(tool.name)} onChange={() => setSelectedTools((current) => current.includes(tool.name) ? current.filter((item) => item !== tool.name) : [...current, tool.name])} /><span><strong>{tool.name}</strong><small>{tool.description}</small></span></label>)}</div>}
     {picker === "skills" && <div className="composer-picker-list">{matchingSkills.map((skill) => <label key={skill.path}><input type="checkbox" checked={selectedSkills.includes(skill.name)} onChange={() => setSelectedSkills((current) => current.includes(skill.name) ? current.filter((item) => item !== skill.name) : [...current, skill.name])} /><span><strong>@{skill.name}</strong><small>{skill.description ?? skill.source}</small></span></label>)}</div>}
-    {picker === "model" && <div className="composer-picker-list"><button className={route === null ? "selected" : ""} onClick={() => { setRoute(null); setPicker(undefined); focusInput(); }}><strong>Auto · Jev</strong><small>Choose a model and thinking level for each message</small></button>{matchingModels.map((model) => <button key={model.route} className={route === model.route ? "selected" : ""} onClick={() => { setRoute(model.route); setPicker(undefined); focusInput(); }}><strong>{model.displayName}</strong><small>{model.provider}/{model.runtime} · {model.route}</small></button>)}</div>}
+    {picker === "model" && <div className="composer-picker-list"><button className={route === null ? "selected" : ""} onClick={() => { setRoute(null); setPicker(undefined); focusInput(); }}><strong>Auto · Jev</strong><small>Choose a model and thinking level for each message</small></button>{matchingModels.map((model) => <button key={model.route} title={model.route} className={route === model.route ? "selected" : ""} onClick={() => { setRoute(model.route); setPicker(undefined); focusInput(); }}><strong>{modelLabel(model, model.route)}</strong><small>{model.provider} · {model.runtime === "api" ? "API" : model.runtime}{model.source === "configured" ? ` · ${model.route}` : ""}</small></button>)}</div>}
   </div>;
   return <>
+    <div className="conversation-recipient"><span><StatusDot status={agent?.status ?? "queued"} /><strong>{isRoot ? "Root" : agent?.role}</strong><small>{agent?.status.replaceAll("_", " ")}</small></span>{!isRoot && <small>Direct conversation · <button onClick={() => session.rootAgentId && selectAgent(session.rootAgentId)}>Back to Root</button></small>}</div>
     <div className="conversation-thread" ref={thread} onScroll={(event) => { const element = event.currentTarget; stickToBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < 48; }}>
-      {hiddenCount > 0 && <button className="earlier-messages" onClick={() => setShowAll(true)}>Show {hiddenCount} earlier messages</button>}
-      {visibleEntries.map((entry) => <div key={entry.id} className={`conversation-message ${entry.role}`}>
-        <strong>
-          {entry.role === "user" ? "You" : entry.role === "assistant" ? "Root" : "System"}
-          {entry.role === "assistant" && entry.phase && <em>{entry.phase === "commentary" ? "Update" : entry.phase === "final_answer" ? "Answer" : entry.phase}</em>}
-        </strong>
-        <div className={`conversation-content ${entry.role === "assistant" ? "markdown" : "plain"}`}>
-          {entry.role === "assistant" ? <MarkdownContent text={entry.text} /> : entry.text}
-        </div>
-      </div>)}
+      {hiddenCount > 0 && <button className="earlier-messages" onClick={() => setShowAll(true)}>Show earlier messages</button>}
+      {visibleGroups.map((group) => {
+        const first = group[0]!;
+        if (first.role !== "assistant" || first.phase !== "commentary") return renderEntry(first);
+        const live = group === groups.at(-1) && agent && !terminal.has(agent.status);
+        return <details className="progress-updates" key={first.id} open={Boolean(live)}><summary>{live ? "Working" : "Progress"} · {group.length} {group.length === 1 ? "update" : "updates"}</summary>{group.map(renderEntry)}</details>;
+      })}
     </div>
-    {approvals.length > 0 && <div className="conversation-approvals"><div className="approval-context"><strong>Decision needed</strong><small>The requesting Agent and reason are shown below. Sending guidance declines the request.</small></div>{approvals.map((approval) => <ApprovalCard key={approval.id} approval={approval} agents={agents} selectAgent={selectAgent} resolve={resolve} />)}</div>}
-    {(capabilityMode || approvalMode || route !== undefined || selectedSkills.length > 0 || selectedTools.length > 0) && <div className="override-chips conversation-overrides">
+    <div className="conversation-options"><ComposerToolbar
+      model={route === null || (route === undefined && !agent?.routingPinned) ? "Auto · Jev" : route ? modelLabel(models.find((model) => model.route === route), route) : `${agent?.routeSnapshot?.model ?? agent?.route ?? "Model"}${agent?.routeSnapshot?.reasoning ? ` · ${agent.routeSnapshot.reasoning}` : ""}`}
+      approval={approvalMode ?? agent?.permission.approvalMode ?? session.permission.approvalMode} setApproval={isRoot ? setApprovalMode : undefined}
+      chooseModel={() => { setPickerQuery(""); setPicker("model"); }}>
+      <button onClick={() => void attach()}>Attach image</button>
+      {isRoot && (["skills", "tools"] as const).map((item) => <button key={item} onClick={() => {
+        if (capabilityMode !== "custom") { setSelectedTools(session.selectedTools); setSelectedSkills(session.selectedSkills); }
+        setCapabilityMode("custom"); setPickerQuery(""); setPicker(item);
+      }}>{item === "skills" ? "Skills" : "Tools"}</button>)}
+      <button onClick={clearOverrides}>Reset draft options</button>
+    </ComposerToolbar>{(agent?.pendingInputs?.length ?? 0) > 0 && <small>{agent!.pendingInputs!.length} queued</small>}</div>
+    {approvals.length > 0 && <div className="conversation-approvals"><div className="approval-context"><strong>Decision needed</strong><small>Sending guidance declines the pending request.</small></div>{approvals.map((approval) => <ApprovalCard key={approval.id} approval={approval} agents={agents} selectAgent={selectAgent} resolve={resolve} />)}</div>}
+    {(capabilityMode || selectedSkills.length > 0 || selectedTools.length > 0) && <div className="override-chips conversation-overrides">
       {capabilityMode && <span>Capabilities · {capabilityMode}<button onClick={() => { setCapabilityMode(undefined); setSelectedTools([]); }}>×</button></span>}
       {selectedSkills.map((name) => <span key={`followup-skill-${name}`}>@{name}<button onClick={() => removeSkill(name)}>×</button></span>)}
       {selectedTools.map((name) => <span key={`followup-tool-${name}`}>{name}<button onClick={() => setSelectedTools((current) => current.filter((item) => item !== name))}>×</button></span>)}
-      {approvalMode && <span className={approvalMode === "unrestricted" ? "dangerous-chip" : ""}>{approvalMode === "contained" ? "Safe" : approvalMode === "strict" ? "Ask every time" : "Dangerous"}<button onClick={() => setApprovalMode(undefined)}>×</button></span>}
-      {route !== undefined && <span>Model · {route === null ? "Auto · Jev" : models.find((model) => model.route === route)?.displayName ?? route}<button onClick={() => setRoute(undefined)}>×</button></span>}
     </div>}
     {images.length > 0 && <div className="attachments conversation-attachments">{images.map((image) => <span key={image}>▧ {image.split("/").pop()} <button onClick={() => setImages(images.filter((item) => item !== image))}>×</button></span>)}</div>}
-    <div className="conversation-composer"><button title="Attach images" disabled={!root || sending} onClick={() => void attach()}>＋ Image</button><div className="conversation-input-wrap"><textarea ref={input} value={message} onChange={(event) => { setMessage(event.target.value); setCursor(event.target.selectionStart); }} onSelect={(event) => setCursor(event.currentTarget.selectionStart)} placeholder={root ? approvals.length > 0 ? "Ask a question or send guidance…" : "Message Root · type / for commands or @ for skills…" : "The conversation will become available when a root agent starts."} disabled={!root || sending} onKeyDown={(event) => {
+    <div className="conversation-composer"><div className="conversation-input-wrap"><textarea aria-label={`Message ${isRoot ? "Root" : agent?.role ?? "agent"}`} ref={input} value={message} onChange={(event) => { setMessage(event.target.value); setCursor(event.target.selectionStart); }} onSelect={(event) => setCursor(event.currentTarget.selectionStart)} placeholder={agent ? approvals.length > 0 ? "Ask a question or send guidance…" : `Message ${isRoot ? "Root" : agent.role}…` : "The conversation will become available when a agent agent starts."} disabled={!agent || sending} onKeyDown={(event) => {
       if (commandFragment && paletteCommands.length > 0 && event.key === "ArrowDown") { event.preventDefault(); setPaletteIndex((current) => (current + 1) % paletteCommands.length); return; }
       if (commandFragment && paletteCommands.length > 0 && event.key === "ArrowUp") { event.preventDefault(); setPaletteIndex((current) => (current - 1 + paletteCommands.length) % paletteCommands.length); return; }
       if (commandFragment && paletteCommands.length > 0 && event.key === "Enter" && !event.metaKey && !event.ctrlKey) { event.preventDefault(); applyCommand(paletteCommands[paletteIndex]?.id ?? paletteCommands[0]!.id); return; }
@@ -988,7 +1029,7 @@ function Conversation({ session, root, agents, events, approvals, capabilities, 
       }) : <div className="empty">No matching follow-up command. The text will be sent normally.</div>}</div>}
       {mentionSuggestions.length > 0 && <div className="skill-mentions conversation-skill-mentions">{mentionSuggestions.map((skill, index) => <button key={skill.path} className={mentionIndex === index ? "selected" : ""} onMouseDown={(event) => event.preventDefault()} onClick={() => insertSkillMention(skill)}><strong>@{skill.name}</strong><small>{skill.description ?? "Reusable workspace instructions"}</small></button>)}</div>}
       {pickerPanel}
-    </div><button className="send" disabled={!root || (!message.trim() && images.length === 0) || sending} onClick={() => void submitMessage()}>{sending ? "Sending…" : approvals.length > 0 ? "Send guidance" : terminal.has(root?.status ?? "") ? "Continue session" : "Send"} <kbd>⌘↵</kbd></button></div>
+    </div><button className="send" disabled={!agent || (!message.trim() && images.length === 0) || sending} onClick={() => void submitMessage()}>{sending ? "Sending…" : approvals.length > 0 ? "Send guidance" : "Send"} <kbd>⌘↵</kbd></button></div>
     {error && <small className="conversation-error">{error}</small>}
   </>;
 }
@@ -1005,6 +1046,8 @@ function App() {
   const selectedSessionRef = useRef<string | null | undefined>(selectedSessionId);
   selectedSessionRef.current = selectedSessionId;
   const [selectedAgentId, setSelectedAgent] = useState<string>();
+  const [inspectorOpen, setInspectorOpen] = useState<boolean>();
+  const [openedThreads, setOpenedThreads] = useState<string[]>([]);
   const [workspace, setWorkspace] = useState("");
   const [settings, setSettings] = useState(false);
   const [evaluations, setEvaluations] = useState(false);
@@ -1067,17 +1110,11 @@ function App() {
     : snapshot.sessions.find((item) => item.id === selectedSessionId) ?? snapshot.sessions[0];
   const agents = session ? snapshot.agents.filter((agent) => agent.sessionId === session.id) : [];
   const root = agents.find((agent) => agent.id === session?.rootAgentId);
-  const topologyAgents = root ? agents.filter((agent) => {
-    let current: Agent | undefined = agent;
-    const visited = new Set<string>();
-    while (current && !visited.has(current.id)) {
-      if (current.id === root.id) return true;
-      visited.add(current.id);
-      current = current.parentId ? agents.find((candidate) => candidate.id === current?.parentId) : undefined;
-    }
-    return false;
-  }) : [];
-  const selectedAgent = agents.find((agent) => agent.id === selectedAgentId) ?? root;
+  const topologyAgents = agentHierarchy(agents);
+  const chosen = agents.find((agent) => agent.id === selectedAgentId);
+  const selectedAgent = topologyAgents.find((agent) => agent.logicalId === chosen?.logicalId) ?? root;
+  const showInspector = inspectorOpen ?? topologyAgents.length > 1;
+  const conversationAgents = topologyAgents.filter((agent) => agent.logicalId === root?.logicalId || agent.logicalId === selectedAgent?.logicalId || openedThreads.includes(agent.logicalId));
   const approvals = snapshot.approvals.filter((approval) => approval.status === "pending" && approval.sessionId === session?.id);
   const rpc = async (method: string, params: unknown) => {
     try {
@@ -1108,7 +1145,7 @@ function App() {
       await refresh(created.id);
       setNotice("Session started.");
     } catch (reason) {
-      setNotice(reason instanceof Error ? reason.message : String(reason));
+      throw reason;
     }
   };
   const startWorkflow = async (workflowId: string, args: unknown, profile: Exclude<TaskProfileRequest, "auto">, capabilityMode: CapabilityMode, routingProfile: string, rootRoute: string | undefined, skills: string[], tools: string[], approvalMode: ApprovalMode, allowSecrets: string[], sessionWorkspace: string) => {
@@ -1130,7 +1167,7 @@ function App() {
       await refresh(created.id);
       setNotice("Workflow session started.");
     } catch (reason) {
-      setNotice(reason instanceof Error ? reason.message : String(reason));
+      throw reason;
     }
   };
   const deleteSession = async (target: Session) => {
@@ -1149,12 +1186,11 @@ function App() {
       setNotice(reason instanceof Error ? reason.message : String(reason));
     }
   };
-  const messageRoot = async (draft: FollowupDraft) => {
-    if (!root) throw new Error("This session does not have a root agent yet");
+  const messageAgent = async (target: Agent, draft: FollowupDraft) => {
     try {
-      const guidingPastApproval = approvals.length > 0;
+      const guidingPastApproval = approvals.some((approval) => approval.agentId === target.id);
       await window.saddlepoint.rpc("agent.command", {
-        agentId: root.id,
+        agentId: target.id,
         command: {
           type: "steer",
           message: draft.message,
@@ -1168,8 +1204,8 @@ function App() {
       });
       await refresh(session?.id);
       setNotice(guidingPastApproval
-        ? "Guidance sent; the pending request was declined so Root can respond."
-        : terminal.has(root.status) ? "Session continued with your follow-up." : "Message sent to the root agent.");
+        ? `Guidance sent to ${target.role}; its pending request was declined.`
+        : terminal.has(target.status) ? `Continued the conversation with ${target.role}.` : `Message queued for ${target.role}.`);
     } catch (reason) {
       const error = reason instanceof Error ? reason : new Error(String(reason));
       setNotice(error.message);
@@ -1185,15 +1221,28 @@ function App() {
       setNotice(reason instanceof Error ? reason.message : String(reason));
     }
   };
-  return <main className={`app-shell ${session ? "" : "new-session-shell"}`}>
-    <SessionList snapshot={snapshot} selected={selectedSessionId} onSelect={(id) => { setSelectedSession(id); setSelectedAgent(undefined); }} onNew={() => { setSelectedSession(null); setSelectedAgent(undefined); }} onEvaluations={() => setEvaluations(true)} onSettings={() => setSettings(true)} />
+  const selectAgent = (id: string) => {
+    setSelectedAgent(id); setInspectorOpen(true);
+    const agent = agents.find((item) => item.id === id);
+    if (agent) setOpenedThreads((current) => current.includes(agent.logicalId) ? current : [...current, agent.logicalId]);
+  };
+  return <main className={`app-shell ${session && showInspector ? "inspector-open" : ""} ${session ? "" : "new-session-shell"}`}>
+    <SessionList snapshot={snapshot} selected={selectedSessionId} onSelect={(id) => { setSelectedSession(id); setSelectedAgent(undefined); setOpenedThreads([]); setInspectorOpen(undefined); }} onNew={() => { setSelectedSession(null); setSelectedAgent(undefined); setOpenedThreads([]); setInspectorOpen(undefined); }} onEvaluations={() => setEvaluations(true)} onSettings={() => setSettings(true)} />
     <section className="workspace-panel panel">
       {session ? <>
-        <header className="session-header"><div><h1>{session.title}</h1><small className="session-directory" title={session.workspace}>{session.workspace}</small>{root && root.skills.length > 0 && <div className="session-skill-summary"><small>Skills</small>{root.skills.map((skill) => <span key={skill}>@{skill}</span>)}</div>}{notice && <small className="notice">{notice}</small>}</div><div className="session-header-actions"><div className="session-status"><StatusDot status={session.status} />{session.status}</div><details className="session-menu"><summary aria-label="Session actions">•••</summary><div><button className="danger-button" onClick={() => void deleteSession(session)}>Delete session…</button></div></details></div></header>
-        <Conversation key={session.id} session={session} root={root} agents={agents} events={sessionEvents} approvals={approvals} capabilities={capabilities} models={options.models} profiles={options.profiles} send={messageRoot} selectAgent={setSelectedAgent} resolve={(id, approved, plan, response, alwaysApprove) => void resolveDecision(id, approved, plan, response, alwaysApprove)} />
-      </> : <div className="new-session-stage">{notice && <small className="notice new-session-notice">{notice}</small>}<NewTaskComposer key="new-session" workspace={workspace} workflows={workflows} options={options} capabilities={capabilities} submit={(input) => void createSession(input)} startWorkflow={(workflowId, args, profile, capabilityMode, routingProfile, rootRoute, skills, tools, approvalMode, allowSecrets, sessionWorkspace) => void startWorkflow(workflowId, args, profile, capabilityMode, routingProfile, rootRoute, skills, tools, approvalMode, allowSecrets, sessionWorkspace)} /></div>}
+        <header className="session-header"><div className="session-heading"><h1 title={session.title}>{session.title}</h1><small className="session-directory" title={session.workspace}>{session.workspace.split("/").filter(Boolean).at(-1)}</small></div><div className="session-header-actions"><div className="session-status"><StatusDot status={session.status} />{session.status.replaceAll("_", " ")}</div>
+          {root && !terminal.has(root.status) && <button onClick={() => void rpc("agent.command", { agentId: root.id, command: { type: root.status === "paused" ? "resume" : "pause" } })}>{root.status === "paused" ? "Resume" : "Pause"}</button>}
+          <button aria-expanded={showInspector} aria-controls="agent-inspector" onClick={() => setInspectorOpen(!showInspector)}>Agents · {topologyAgents.length}</button>
+          <details className="session-menu"><summary aria-label="Task actions">•••</summary><div>{root && !terminal.has(root.status) && <button onClick={() => void rpc("agent.command", { agentId: root.id, command: { type: "cancel" } })}>Stop task</button>}<button className="danger-button" onClick={() => void deleteSession(session)}>Delete task…</button></div></details>
+        </div></header>
+        {notice && <div className="notice-bar" role="status"><span>{notice}</span><button aria-label="Dismiss notification" onClick={() => setNotice("")}>×</button></div>}
+        {approvals.some((approval) => approval.agentId !== selectedAgent?.id) && <div className="other-agent-decisions">{approvals.filter((approval) => approval.agentId !== selectedAgent?.id).map((approval) => <button key={approval.id} onClick={() => approval.agentId && selectAgent(approval.agentId)}>Decision needed · {agents.find((agent) => agent.id === approval.agentId)?.role ?? "Agent"}</button>)}</div>}
+        {conversationAgents.map((agent) => <div key={`${session.id}-${agent.logicalId}`} className="agent-conversation" hidden={agent.logicalId !== selectedAgent?.logicalId}>
+          <Conversation session={session} agent={agent} isRoot={agent.logicalId === root?.logicalId} active={agent.logicalId === selectedAgent?.logicalId} agents={agents} events={sessionEvents} approvals={approvals.filter((approval) => approval.agentId === agent.id)} capabilities={capabilities} models={options.models} profiles={options.profiles} send={(draft) => messageAgent(agent, draft)} selectAgent={selectAgent} resolve={(id, approved, plan, response, alwaysApprove) => void resolveDecision(id, approved, plan, response, alwaysApprove)} />
+        </div>)}
+      </> : <div className="new-session-stage">{notice && <small className="notice new-session-notice">{notice}</small>}<NewTaskComposer key="new-session" workspace={workspace} workflows={workflows} options={options} capabilities={capabilities} submit={createSession} startWorkflow={startWorkflow} /></div>}
     </section>
-    {session && <OrchestrationPanel agents={topologyAgents} root={root} selected={selectedAgent} events={sessionEvents} select={setSelectedAgent} command={(type, extra = {}) => selectedAgent && void rpc("agent.command", { agentId: selectedAgent.id, command: { type, ...extra } })} speak={(text) => void window.saddlepoint.speak(text)} />}
+    {session && showInspector && <OrchestrationPanel agents={topologyAgents} root={root} selected={selectedAgent} events={sessionEvents} select={selectAgent} close={() => setInspectorOpen(false)} command={(type, extra = {}) => selectedAgent && void rpc("agent.command", { agentId: selectedAgent.id, command: { type, ...extra } })} speak={(text) => void window.saddlepoint.speak(text)} />}
     {settings && <Settings workspace={workspace} close={() => setSettings(false)} configChanged={() => void refreshHarnessOptions().catch((reason) => setNotice(reason instanceof Error ? reason.message : String(reason)))} />}
     {evaluations && <Evaluations models={options.models} close={() => setEvaluations(false)} openSession={(id) => { setSelectedSession(id); setSelectedAgent(undefined); }} />}
   </main>;

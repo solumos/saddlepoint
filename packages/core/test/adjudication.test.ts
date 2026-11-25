@@ -15,8 +15,8 @@ vi.mock("../src/auth.js", () => ({ resolveCredential: mocks.credential }));
 vi.mock("../src/providers/index.js", async (original) => ({ ...await original<typeof import("../src/providers/index.js")>(), runtimeFor: () => ({ kind: "mock", run: mocks.run }) }));
 
 const routes: Record<string, ModelRoute> = {
-  light: { provider: "openai", runtime: "codex", model: "light-generation-2", capabilities: ["text", "tools", "vision"] },
-  deep: { provider: "openai", runtime: "codex", model: "strong-generation-1", capabilities: ["text", "tools", "vision"], reasoning: "high" },
+  light: { provider: "openai", runtime: "api", model: "light-generation-2", capabilities: ["text", "tools", "vision"] },
+  deep: { provider: "openai", runtime: "api", model: "strong-generation-1", capabilities: ["text", "tools", "vision"], reasoning: "high" },
   api: { provider: "anthropic", runtime: "api", model: "specialist", capabilities: ["text", "tools", "vision"] },
 };
 const config = SaddlepointConfigSchema.parse({ ...DEFAULT_CONFIG, routes, adjudication: {}, profiles: { default: { defaultRoute: "deep", allowedRoutes: ["light", "deep", "api"], budget: { maxTokens: 500_000 }, roles: {} } } });
@@ -59,7 +59,7 @@ beforeEach(() => {
   };
   mocks.run.mockReset().mockImplementation(async (request: RuntimeRequest): Promise<RuntimeResult> => {
     const usage = { inputTokens: 30, outputTokens: 10, costUsd: 0.001 };
-    request.onCheckpoint({ runtime: "codex", threadId: request.agentId, usage });
+    request.onCheckpoint({ runtime: "openai-api", threadId: request.agentId, usage });
     return { text: `Completed ${request.route.model}/${request.route.reasoning}: ${request.messages.at(-1)?.content.filter((item) => item.type === "text").map((item) => item.text).join("\n")}`, usage };
   });
   installJev();
@@ -70,12 +70,12 @@ afterEach(async () => {
   for (const directory of directories.splice(0)) await rm(directory, { recursive: true, force: true });
   vi.unstubAllGlobals();
 });
-async function fixture(): Promise<{ engine: HarnessEngine; store: StateStore; directory: string }> {
+async function fixture(engineConfig = config): Promise<{ engine: HarnessEngine; store: StateStore; directory: string }> {
   const directory = await mkdtemp(path.join(os.tmpdir(), "saddlepoint-routing-"));
   directories.push(directory);
   const store = new StateStore(path.join(directory, "state.sqlite"));
   stores.push(store);
-  const engine = new HarnessEngine(config, store, directory);
+  const engine = new HarnessEngine(engineConfig, store, directory);
   engine.setModelRouteCatalog({ routes: catalog, checkedAt: new Date().toISOString() }, routes);
   await engine.initialize(directory);
   engines.push(engine);
@@ -158,12 +158,34 @@ describe("Jev routing policy", () => {
   });
   it("preserves backward-compatible documents and carries real account metadata", () => {
     expect(SaddlepointConfigSchema.parse({ ...DEFAULT_CONFIG }).adjudication).toBeUndefined();
-    const materialized = buildModelRouteCatalog(config, { checkedAt: "now", accounts: [{ id: "codex", provider: "openai", runtime: "codex", authenticated: true, authMethod: "chatgpt", label: "Subscription", detail: {}, error: null }], models: [{ provider: "openai", runtime: "codex", id: routes.light!.model, displayName: "Light", description: "Efficient", isDefault: false, hidden: false, reasoning: ["low", "high"], inputModalities: ["text"], detail: { defaultReasoningEffort: "low", reasoningDescriptions: { high: "Additional reasoning" } } }] });
-    expect(materialized.catalog.routes.find((entry) => entry.route === "light")?.routingMetadata).toMatchObject({ authenticated: true, billing: "subscription", defaultReasoning: "low", reasoningDescriptions: { high: "Additional reasoning" } });
+    const materialized = buildModelRouteCatalog(config, { checkedAt: "now", accounts: [{ id: "openai-api", provider: "openai", runtime: "api", authenticated: true, authMethod: "apiKey", label: "API", detail: {}, error: null }], models: [{ provider: "openai", runtime: "api", id: routes.light!.model, displayName: "Light", description: "Efficient", isDefault: false, hidden: false, reasoning: ["low", "high"], inputModalities: ["text"], detail: { defaultReasoningEffort: "low", reasoningDescriptions: { high: "Additional reasoning" } } }] });
+    expect(materialized.catalog.routes.find((entry) => entry.route === "light")?.routingMetadata).toMatchObject({ authenticated: true, billing: "metered", defaultReasoning: "low", reasoningDescriptions: { high: "Additional reasoning" } });
   });
 });
 
 describe("durable routed execution", () => {
+  it.each([false, true])("keeps lifetime token budgets opt-in (explicit cap: %s)", async (capped) => {
+    const budget = capped ? { maxTokens: 500_000 } : DEFAULT_CONFIG.profiles.default!.budget;
+    const engineConfig = SaddlepointConfigSchema.parse({ ...config,
+      profiles: { default: { ...config.profiles.default, budget } },
+    });
+    const { engine, store, directory } = await fixture(engineConfig);
+    mocks.run.mockImplementation(async (request: RuntimeRequest) => {
+      const usage = { inputTokens: 300_000, outputTokens: 10, costUsd: 0 };
+      request.onCheckpoint({ runtime: "openai-api", threadId: request.agentId, usage });
+      return { text: "Done", usage };
+    });
+    const session = await engine.createSession({ prompt: "simple", workspace: directory, routeOverrides: { root: "deep" } });
+    await until(() => store.getSession(session.id)?.status === "completed");
+    const next = await engine.commandAgent(session.rootAgentId!, { type: "steer", message: "Continue" });
+    await until(() => ["completed", "failed"].includes(store.getAgent(next!.id)?.status ?? ""));
+    expect(store.getSession(session.id)?.usage).toMatchObject({ inputTokens: 600_000, outputTokens: 20 });
+    expect(store.getSession(session.id)?.status).toBe(capped ? "failed" : "completed");
+    expect(mocks.run.mock.calls[1]![0].budget.maxTokens).toBe(capped ? 199_990 : undefined);
+    if (capped) expect(store.getAgent(next!.id)?.error).toMatch(/token budget/);
+    else expect(store.getAgent(next!.id)?.error).toBeNull();
+  });
+
   it("persists root and child decisions, treats parent routes as hints, and accounts for each request once", async () => {
     const { engine, store, directory } = await fixture();
     const normal = mocks.run.getMockImplementation()!;
@@ -200,6 +222,34 @@ describe("durable routed execution", () => {
     expect(store.getAgent(followup!.id)?.route).toBe("light");
     expect(store.getSession(session.id)?.routeOverrides.root).toBeUndefined();
   });
+  it.each([false, true])("continues only the addressed child and preserves other agents' approvals (pending plan: %s)", async (pendingPlan) => {
+    const { engine, store, directory } = await fixture();
+    const normal = mocks.run.getMockImplementation()!;
+    let spawned = false;
+    mocks.run.mockImplementation(async (request: RuntimeRequest) => {
+      if (!spawned) { spawned = true; await request.executeTool("spawn_agent", { role: "worker", task: "simple child" }, "child-1"); }
+      return normal(request);
+    });
+    const session = await engine.createSession({ prompt: "hard root", workspace: directory });
+    await until(() => store.getSession(session.id)?.status === "completed");
+    const root = store.getAgent(session.rootAgentId!)!;
+    const child = store.listAgents(session.id).find((agent) => agent.parentId)!;
+    if (pendingPlan) {
+      store.saveApproval({ id: "root-plan", sessionId: session.id, agentId: root.id, kind: "plan", title: "Approve root plan", detail: {}, status: "pending", response: null, createdAt: new Date().toISOString(), resolvedAt: null });
+      store.saveSession({ ...store.getSession(session.id)!, status: "waiting_approval" });
+    }
+    const next = await engine.commandAgent(child.id, { type: "steer", message: "hard child followup" });
+    await until(() => store.getAgent(next!.id)?.status === "completed");
+    expect(mocks.run).toHaveBeenCalledTimes(3);
+    expect(store.getAgent(root.id)).toEqual(root);
+    expect(store.getSession(session.id)).toMatchObject({ rootAgentId: root.id, status: pendingPlan ? "waiting_approval" : "completed" });
+    expect(store.getAgent(next!.id)).toMatchObject({ logicalId: child.logicalId, parentId: root.id, attempt: child.attempt + 1, permission: child.permission, route: "deep" });
+    expect(requests.at(-1).state).toMatchObject({ request: "hard child followup", parentAssignment: "hard root" });
+    expect(mocks.run.mock.calls.at(-1)![0].agentId).toBe(next!.id);
+    const steer = store.eventsSince(0, session.id).find((event) => event.kind === "agent.steered");
+    expect(steer?.agentId).toBe(child.id);
+    if (pendingPlan) expect(store.listApprovals(session.id)).toMatchObject([{ id: "root-plan", status: "pending" }]);
+  });
   it("queues user inputs in order and switches only after a completed provider turn", async () => {
     const { engine, store, directory } = await fixture();
     let release!: () => void;
@@ -235,7 +285,7 @@ describe("durable routed execution", () => {
     await until(() => store.getSession(session.id)?.status === "completed");
     const second = mocks.run.mock.calls[1]![0] as RuntimeRequest;
     expect(second.continuation).toBe(true);
-    expect(second.checkpoint).toMatchObject({ runtime: "codex", usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 } });
+    expect(second.checkpoint).toMatchObject({ runtime: "openai-api", usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 } });
     expect(store.getSession(session.id)?.usage).toMatchObject({ inputTokens: 260, outputTokens: 60 });
   });
 

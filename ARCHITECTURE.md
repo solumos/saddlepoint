@@ -27,3 +27,5 @@ The execution path is:
 6. Complete only when the Root and all required child/workflow work are terminal.
 
 The stable dependency direction is `apps → client/protocol` and `daemon → core → protocol`. Core must not depend on either UI.
+
+Provider integrations are optional adapters under `packages/core/src/providers`; vendor wire contracts live under `packages/protocol/src/providers`, separate from Saddlepoint domain types. ChatGPT subscription access uses OpenAI’s app-server through the installed CLI. The `codex` route/checkpoint identifier remains for compatibility; no vendor-specific workspace package or orchestration authority is required.
