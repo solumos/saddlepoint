@@ -100,6 +100,9 @@ describe("capability catalog", () => {
       digest: expect.stringMatching(/^[a-f0-9]{64}$/),
     }));
     expect(catalog.skillIssues).toContainEqual(expect.objectContaining({ source: "workspace", scope: "workspace" }));
+    expect(catalog.skills.filter((skill) => skill.source === "builtin").map((skill) => skill.name).sort()).toEqual([
+      "architect", "benchmark-checklist", "blast-radius", "create-formal-verification-skill", "create-verification-skill", "maintain-verification-skill", "ponytail", "socratic-tutor", "statechart", "why",
+    ]);
     expect(catalog.tools).toContainEqual(expect.objectContaining({
       name: "filesystem.read",
       source: "builtin",

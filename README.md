@@ -90,6 +90,10 @@ Useful TUI commands include `/sessions`, `/session`, `/models`, `/model`, `/atta
 
 ## Skills
 
+Saddlepoint ships ten read-only skills: `blast-radius` for change-impact reviews, `benchmark-checklist` for performance evidence, `why` for design history, `create-verification-skill` and `maintain-verification-skill` for repeatable app verification, `create-formal-verification-skill` and `statechart` for bounded invariant checks and diagrams, `architect` for types and module boundaries, `ponytail` for the smallest complete coding solution, and `socratic-tutor` for structured learning through questions and spaced review. They appear in the skill picker and lazy discovery in every workspace. Built-ins update with the app; duplicate one into the workspace to customize it. Workspace and user skills with the same name take precedence over built-ins.
+
+The bundled sources and Pstack attribution live in [`packages/core/skills`](./packages/core/skills). See [skill maintenance](./docs/skills.md) for the pinned upstream and update checks.
+
 Saddlepoint discovers recursive `SKILL.md` files in `.saddlepoint/skills`, `skills`, `.agents/skills`, `.claude/skills`, and the user `.agents/skills` and `.claude/skills` directories. Earlier roots have precedence. Select discovered skills in Electron’s new-session composer or with the TUI’s `/use-skills` command. Standard `name`, `description`, `model`/`route`, and `allowed-tools` frontmatter is supported, plus harness metadata:
 
 ```yaml

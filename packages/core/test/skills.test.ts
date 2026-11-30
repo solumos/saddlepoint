@@ -1,6 +1,7 @@
 import { mkdtemp, mkdir, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { SkillDocumentSchema } from "@saddlepoint/protocol";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { SkillConflictError, SkillRegistry, skillContentDigest } from "../src/skills.js";
 
@@ -28,6 +29,45 @@ describe("managed workspace skills", () => {
 
   afterEach(async () => {
     await rm(temporaryRoot, { recursive: true, force: true });
+  });
+
+  it("ships readable built-in skills in an empty workspace without writing to it", async () => {
+    const registry = new SkillRegistry({ homeDirectory });
+    await registry.load(workspace);
+    expect(registry.issues()).toEqual([]);
+    expect(await readdir(workspace)).toEqual([]);
+    const bundled = registry.summaries({ query: "builtin", includeShadowed: false });
+    expect(bundled.map((skill) => skill.name)).toEqual([
+      "architect", "benchmark-checklist", "blast-radius", "create-formal-verification-skill", "create-verification-skill", "maintain-verification-skill", "ponytail", "socratic-tutor", "statechart", "why",
+    ]);
+    for (const skill of bundled) {
+      const document = SkillDocumentSchema.parse(registry.read(skill.path));
+      expect(document).toMatchObject({ source: "builtin", scope: "global", editable: false, active: true, precedence: 6 });
+      expect(document.digest).toBe(skillContentDigest(await readFile(skill.path, "utf8")));
+      expect(registry.validate(document.content, document.name).valid).toBe(true);
+      await expect(registry.update(document.name, source(document.name, "Overwrite."), document.digest)).rejects.toThrow();
+      await expect(registry.delete(document.name, document.digest)).rejects.toThrow();
+      expect(await readFile(skill.path, "utf8")).toBe(document.content);
+    }
+  });
+
+  it("lets personal and managed copies override a built-in and restores it when removed", async () => {
+    const personal = path.join(homeDirectory, ".agents", "skills", "why");
+    await mkdir(personal, { recursive: true });
+    await writeFile(path.join(personal, "SKILL.md"), source("why", "Personal rationale workflow."));
+    const registry = new SkillRegistry({ homeDirectory });
+    await registry.load(workspace);
+    expect(registry.get("why")?.body).toBe("Personal rationale workflow.");
+    const bundled = registry.list().find((skill) => skill.name === "why" && skill.source === "builtin")!;
+    expect(bundled.active).toBe(false);
+    const copy = await registry.duplicate(bundled.path, "why", "why", bundled.digest);
+    expect(copy).toMatchObject({ source: "workspace", editable: true, active: true });
+    expect(registry.get("why")?.path).toBe(copy.path);
+    await registry.delete("why", copy.digest);
+    expect(registry.get("why")?.body).toBe("Personal rationale workflow.");
+    await rm(personal, { recursive: true });
+    await registry.load(workspace);
+    expect(registry.get("why")).toMatchObject({ source: "builtin", active: true, digest: bundled.digest });
   });
 
   it("creates, reads, updates, lists, and deletes canonical SKILL.md documents with digest concurrency", async () => {

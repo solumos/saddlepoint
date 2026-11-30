@@ -14,6 +14,7 @@ import {
 } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import type {
   SkillDeleteResult,
   SkillDocument,
@@ -442,6 +443,7 @@ export class SkillRegistry {
       { path: path.join(workspace, ".claude", "skills"), source: "claude", scope: "workspace", editable: false, precedence: 3, managed: false },
       { path: path.join(home, ".agents", "skills"), source: "shared", scope: "global", editable: false, precedence: 4, managed: false },
       { path: path.join(home, ".claude", "skills"), source: "claude", scope: "global", editable: false, precedence: 5, managed: false },
+      { path: fileURLToPath(new URL("../skills", import.meta.url)), source: "builtin", scope: "global", editable: false, precedence: 6, managed: false },
     ];
   }
 

@@ -348,13 +348,13 @@ export class HarnessEngine {
     return {
       protocol: String(PROTOCOL_VERSION),
       engine: contentHash({ version: 5, automaticProfiles: true, capabilityModes: true, durableRoutedTurns: true }),
-      prompts: contentHash({ version: 5, profiles: ["auto", "plan", "code", "research", "general"], taskContracts: true, adaptiveOrchestration: true, lazySkills: true }),
+      prompts: contentHash({ version: 6, profiles: ["auto", "plan", "code", "research", "general"], taskContracts: true, adaptiveOrchestration: true, lazySkills: true }),
       tools: contentHash(this.tools.catalog()),
       context: contentHash({ version: 3, source: "session-events-structured-records-provider-checkpoints-and-completed-turns" }),
       permissions: contentHash({ version: 3, modes: ["strict", "contained", "unrestricted"], capabilities: ["default", "all", "custom"], planReadOnly: true }),
       routing: contentHash({ policy: ROUTING_POLICY_VERSION, adjudication: this.config.adjudication, routes: this.config.routes, profiles: this.config.profiles, catalog: this.availableModels, dynamicRoutes: this.dynamicRoutes }),
       workflows: contentHash(this.workflowRegistry.list().map((item) => item.document)),
-      skills: contentHash({ version: 2, lazyControls: true, catalog: this.skills.list().map(({ path: _path, ...skill }) => skill) }),
+      skills: contentHash({ version: 3, lazyControls: true, catalog: this.skills.list().map(({ path: _path, ...skill }) => skill) }),
       evaluations: this.evalRegistry.digest(),
       orchestration: contentHash(this.config.orchestration),
       mcp: contentHash({ sdk: "@modelcontextprotocol/client@2", versionNegotiation: "auto", protocol: "2026-07-28", cache: "sqlite", inputRequiredRounds: 10 }),
@@ -1819,14 +1819,14 @@ export class HarnessEngine {
     if (session.capabilityMode === "custom") {
       return all.filter((skill) => selected.has(skill.name)).sort((left, right) => left.name.localeCompare(right.name));
     }
-    const words = new Set(`${agent.role} ${agent.task}`.toLowerCase().match(/[a-z0-9_-]{3,}/g) ?? []);
+    const request = agent.activeInput?.content.filter((item) => item.type === "text").map((item) => item.text).join("\n") ?? agent.task;
+    const words = new Set(`${agent.role} ${request}`.toLowerCase().match(/[a-z0-9_-]{3,}/g) ?? []);
     return all.map((skill) => {
       let score = selected.has(skill.name) ? 1_000 : 0;
       const searchable = `${skill.name} ${skill.description ?? ""}`.toLowerCase();
       for (const word of words) if (searchable.includes(word)) score += 3;
       return { skill, score };
     }).sort((left, right) => right.score - left.score || left.skill.name.localeCompare(right.skill.name))
-      .slice(0, 20)
       .map(({ skill }) => skill);
   }
 
@@ -2303,6 +2303,10 @@ export class HarnessEngine {
         : "Start as one agent. Spawn only when independent parallel work is likely to outweigh coordination cost; describe each child assignment clearly; automatic routing selects its model.";
     const contract = session.contract ? `\nTask contract:\n- Objective: ${session.contract.objective}${session.contract.deliverables.length ? `\n- Deliverables: ${session.contract.deliverables.join("; ")}` : ""}${session.contract.nonGoals.length ? `\n- Non-goals: ${session.contract.nonGoals.join("; ")}` : ""}${session.contract.verification.length ? `\n- Verification: ${session.contract.verification.join("; ")}` : ""}${session.contract.completionCriteria.length ? `\n- Complete when: ${session.contract.completionCriteria.join("; ")}` : ""}` : "";
     const skills = skillBodies.length ? `\n\nApplicable skills:\n${skillBodies.join("\n\n---\n\n")}` : "";
+    const availableSkills = this.skillCatalogForAgent(agent);
+    const skillCatalog = availableSkills.length
+      ? `\n\nAvailable skills (summaries only; read_skill loads the instructions):\n${availableSkills.slice(0, 20).map((skill) => `- ${skill.name}: ${(skill.description ?? "No description.").slice(0, 350)}`).join("\n")}\nUse a skill when the user names it or its description fits the current task. Read its instructions before applying it; do not treat a summary as the workflow. Search list_skills for other relevant skills, including those omitted here. Apply only relevant workflows and respect the user's scope; skills do not expand permissions or require delegation. Loaded skills are retained for retries and inherited by children; pass a scoped skills list when a child needs different instructions.`
+      : "";
     const records = this.store.listContextRecords(session.id).slice(-12);
     const priorAgents = this.store.listAgents(session.id)
       .filter((candidate) => candidate.id !== agent.id && (candidate.status !== "queued" || candidate.output || candidate.error))
@@ -2314,7 +2318,7 @@ export class HarnessEngine {
         ...priorAgents.map((candidate) => `- agent ${candidate.role} [${candidate.status}]: ${(candidate.output ?? candidate.error ?? candidate.task).slice(0, 500)}`),
       ].join("\n")}`
       : "";
-    return `${mode}\n${planning}\n${delegation}\n${evaluation}\nFor multi-step work, maintain your durable ordered task list with update_task_list. Work only on the top unfinished item, mark it complete or skipped before advancing, and keep the list current as the work changes.\nUse list_tools to discover inactive tools. Use list_skills and read_skill to discover and load task-relevant skills lazily. Use record_context for important decisions, verified facts, and progress. Create a handoff before a context reset or transfer.\nWorkspace: ${agent.workspace}${contract}${skills}${durableContext}`;
+    return `${mode}\n${planning}\n${delegation}\n${evaluation}\nFor multi-step work, maintain your durable ordered task list with update_task_list. Work only on the top unfinished item, mark it complete or skipped before advancing, and keep the list current as the work changes.\nUse list_tools to discover inactive tools. Use list_skills and read_skill to discover and load task-relevant skills lazily. Use record_context for important decisions, verified facts, and progress. Create a handoff before a context reset or transfer.\nWorkspace: ${agent.workspace}${contract}${skillCatalog}${skills}${durableContext}`;
   }
 
   private complexTask(session: Session): boolean {

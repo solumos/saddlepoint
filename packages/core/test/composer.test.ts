@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   canonicalComposerCommand,
   composerCommandFragment,
@@ -14,6 +14,7 @@ import {
   type Session,
 } from "@saddlepoint/protocol";
 import { DEFAULT_CONFIG, HarnessEngine, StateStore, type SaddlepointConfig } from "../src/index.js";
+import { MockRuntime } from "../src/providers/mock.js";
 
 const temporary: string[] = [];
 const CONFIG: SaddlepointConfig = {
@@ -51,6 +52,7 @@ async function waitFor(store: StateStore, sessionId: string, statuses = ["comple
 }
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   for (const directory of temporary.splice(0)) await rm(directory, { recursive: true, force: true });
 });
 
@@ -169,6 +171,74 @@ describe("capability and access overrides", () => {
 });
 
 describe("lazy skills", () => {
+  it("advertises bounded summaries while searching, reading, and retaining skills beyond the preview", async () => {
+    const { directory, store, engine } = await fixture(async (directory) => {
+      for (let index = 0; index < 25; index++) {
+        const name = `preview-${index}`;
+        const skillDirectory = path.join(directory, "skills", name);
+        await mkdir(skillDirectory, { recursive: true });
+        await writeFile(path.join(skillDirectory, "SKILL.md"), `---\nname: ${name}\ndescription: Preview fixture\n---\nFixture body.\n`);
+      }
+    });
+    const run = vi.spyOn(MockRuntime.prototype, "run").mockImplementationOnce(async (request) => {
+      const first = await request.executeTool("list_skills", { limit: 20 }, "first") as { skills: unknown[]; total: number; nextOffset: number };
+      const next = await request.executeTool("list_skills", { offset: first.nextOffset }, "next") as { skills: Array<{ name: string }> };
+      const search = await request.executeTool("list_skills", { query: "why" }, "search") as { skills: Array<{ name: string }> };
+      expect(first.skills).toHaveLength(20);
+      expect(first.total).toBeGreaterThan(25);
+      expect(next.skills.length).toBeGreaterThan(0);
+      expect(search.skills.map((skill) => skill.name)).toContain("why");
+      await request.executeTool("read_skill", { name: "why" }, "read");
+      return { text: "Loaded the rationale workflow.", usage: { inputTokens: 10, outputTokens: 10, costUsd: 0 } };
+    });
+    try {
+      const session = await engine.createSession({ prompt: "Preview fixture", profile: "general", workspace: directory });
+      expect((await waitFor(store, session.id)).status, store.getAgent(session.rootAgentId!)?.error ?? "").toBe("completed");
+      const initialPrompt = run.mock.calls[0]![0].system;
+      expect(initialPrompt).toContain("Available skills (summaries only");
+      expect(initialPrompt.match(/^- preview-/gm)).toHaveLength(20);
+      expect(initialPrompt).not.toContain("- why:");
+      expect(initialPrompt).not.toContain("Fixture body.");
+      expect(initialPrompt).not.toContain(engine.skills.get("why")!.body);
+      const root = store.getAgent(store.getSession(session.id)!.rootAgentId!)!;
+      expect(root.skills).toContain("why");
+      expect(store.eventsSince(0, session.id)).toContainEqual(expect.objectContaining({
+        kind: "skill.read", payload: expect.objectContaining({ name: "why", source: "builtin", digest: engine.skills.get("why")!.digest }),
+      }));
+      const retry = await engine.commandAgent(root.id, { type: "retry" });
+      expect((await waitFor(store, session.id)).status).toBe("completed");
+      expect(retry?.skills).toContain("why");
+      expect(run.mock.calls.at(-1)![0].system).toContain(engine.skills.get("why")!.body);
+      await engine.commandAgent(retry!.id, { type: "steer", message: "Explain a bounded state-machine model and TLA+ counterexamples" });
+      expect((await waitFor(store, session.id)).status).toBe("completed");
+      expect(run.mock.calls.at(-1)![0].system).toContain("- statechart:");
+      const child = await engine.commandAgent(retry!.id, { type: "fork", task: "Explain recorded rationale" });
+      expect((await waitFor(store, session.id)).status).toBe("completed");
+      expect(child?.skills).toContain("why");
+      expect(run.mock.calls.at(-1)![0].system).toContain(engine.skills.get("why")!.body);
+    } finally { engine.shutdown(); store.close(); }
+  });
+
+  it("advertises bundled guidance without loading bodies and respects custom selection", async () => {
+    const { directory, store, engine } = await fixture();
+    const run = vi.spyOn(MockRuntime.prototype, "run");
+    try {
+      const session = await engine.createSession({ prompt: "Assess compatibility changes with uncertain downstream effects", workspace: directory });
+      expect((await waitFor(store, session.id)).status).toBe("completed");
+      expect(run.mock.calls.at(-1)![0].system).toContain("- blast-radius:");
+      expect(run.mock.calls.at(-1)![0].system).not.toContain(engine.skills.get("blast-radius")!.body);
+      expect(store.getAgent(session.rootAgentId!)?.skills).toEqual([]);
+
+      const denied = await engine.createSession({ prompt: "read-skill:why", profile: "general", capabilityMode: "custom", skills: ["blast-radius"], workspace: directory });
+      expect((await waitFor(store, denied.id)).status).toBe("failed");
+      const customPrompt = run.mock.calls.at(-1)![0].system;
+      expect(customPrompt).toContain("- blast-radius:");
+      expect(customPrompt).not.toContain("- why:");
+      expect(store.getAgent(denied.rootAgentId!)?.skills).toEqual(["blast-radius"]);
+      expect(store.eventsSince(0, denied.id).some((event) => event.kind === "skill.read")).toBe(false);
+    } finally { engine.shutdown(); store.close(); }
+  });
+
   const setupSkill = async (directory: string) => {
     const skillDirectory = path.join(directory, ".saddlepoint", "skills", "lazy-review");
     await mkdir(skillDirectory, { recursive: true });
