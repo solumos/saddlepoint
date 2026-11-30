@@ -5,7 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import React from "react";
 import { render } from "ink";
 import { AgentSchema, SessionSchema, PROTOCOL_VERSION, type HarnessEvent, type Snapshot } from "@saddlepoint/protocol";
-import type { HarnessClient } from "@saddlepoint/client";
+import { HarnessClient } from "@saddlepoint/client";
 import { App } from "../src/app.js";
 import { clean } from "../src/navigation.js";
 
@@ -49,6 +49,11 @@ test("task, transcript and hierarchy navigation preserve drafts, scrolling, targ
     snapshot: async () => structuredClone(snapshot),
     subscribe: (_since: number, onEvent: typeof listener, onState: typeof stateListener) => { listener = onEvent; stateListener = onState; queueMicrotask(() => onState?.("open")); return () => {}; },
     rpc: async (method: string, params: { before?: number; sessionId: string }) => {
+      if (method === "skills.list") return [{
+        name: "legacy-review", source: "codex", path: "/test/.codex/skills/legacy-review/SKILL.md",
+        description: "Review changes", scope: "workspace", editable: false,
+        digest: "a".repeat(64), precedence: 2, active: true,
+      }];
       assert.equal(method, "events.page"); pageReads++;
       const all = history.filter((event) => event.sessionId === params.sessionId && event.sequence < (params.before ?? Infinity));
       const events = all.slice(-6);
@@ -71,6 +76,7 @@ test("task, transcript and hierarchy navigation preserve drafts, scrolling, targ
       snapshot.lastSequence++;
       return task;
     },
+    skills: HarnessClient.prototype.skills,
     models: async () => ({ routes: [{ route: "mock", displayName: "Mock model", provider: "mock", runtime: "mock" }], checkedAt: now }),
     providers: async () => ({ accounts: Array.from({ length: 30 }, (_, n) => ({ label: `Provider ${n}`, authenticated: true })), models: [] }),
     resolveApproval: async (id: string, _approved: boolean, _execute: boolean, response: unknown) => { inputResponse = response; decisions.push(id); snapshot.approvals = []; add("approval.resolved", {}, "r1", true); },
@@ -83,20 +89,20 @@ test("task, transcript and hierarchy navigation preserve drafts, scrolling, targ
     await delay(150);
     assert.match(frame, /ALL TASKS/);
     await press("\r", 200);
-    assert.match(frame, /Message root/);
+    assert.match(frame, /to root ·/);
     assert.match(frame, /ROOT turn 7/);
     assert.ok(frame.split("\n").length <= 24, frame);
     // The composer is always focused: Ctrl+O toggles progress without typing, and Esc keeps the draft.
     await press("root draft");
-    await press("\u000f"); assert.match(frame, /Ctrl\+O folds progress/); assert.match(frame, /root draft/); assert.doesNotMatch(frame, /root drafto/);
-    await press("\u000f"); assert.match(frame, /Ctrl\+O expands progress/);
+    await press("\u000f"); assert.match(frame, /Showing all steps/); assert.match(frame, /root draft/); assert.doesNotMatch(frame, /root drafto/);
+    await press("\u000f"); assert.doesNotMatch(frame, /Showing all steps/);
     await press("\u001b"); assert.match(frame, /ALL TASKS/); assert.doesNotMatch(frame, /root draft/);
     await press("\r", 200); assert.match(frame, /root draft/);
     for (let n = 0; n < "root draft".length; n++) await press("\u007f", 10);
     await press("/agents"); await press("\r");
     assert.match(frame, /AGENTS/);
     await press("\u001b[B"); await press("\r");
-    assert.match(frame, /Message researcher/);
+    assert.match(frame, /to researcher ·/);
     assert.match(frame, /CHILD RESPONSE/);
     assert.doesNotMatch(frame, /root draft/);
     await press("child draft");
@@ -106,13 +112,13 @@ test("task, transcript and hierarchy navigation preserve drafts, scrolling, targ
     assert.match(frame, /child draft/);
     rejectMessage = false; await press("\r", 200);
     assert.equal(commands.at(-1)?.id, "c1");
-    assert.match(frame, /Message researcher/);
+    assert.match(frame, /to researcher ·/);
     assert.match(frame, /CONTINUED CHILD/);
     await press("\u001b");
     assert.match(frame, /AGENTS/);
     // Back restores the previously highlighted Root row.
     await press("\r");
-    assert.match(frame, /Message root/);
+    assert.match(frame, /to root ·/);
     await press("\u001b[5~");
     const held = frame.match(/ROOT turn \d+ line \d+/)?.[0];
     assert.ok(held);
@@ -125,12 +131,12 @@ test("task, transcript and hierarchy navigation preserve drafts, scrolling, targ
     assert.match(frame, /New output below/);
     await press("\u001b[F");
     assert.match(frame, /NEW LIVE OUTPUT/);
-    assert.match(frame, /Following latest/);
+    assert.doesNotMatch(frame, /lines below/);
     await press("\u001b[H", 200);
     assert.ok(pageReads >= 2, "Home loads older history");
     const beforeResize = frame.match(/ROOT turn \d+ line \d+/)?.[0];
     Object.assign(stdout, { columns: 52, rows: 20 }); stdout.emit("resize"); await delay(100);
-    assert.match(frame, /Message root/);
+    assert.match(frame, /to root ·/);
     if (beforeResize) assert.ok(frame.includes(beforeResize));
     await press("held draft");
     snapshot.approvals = [{ id: "approval", sessionId: "s", agentId: "r1", kind: "tool", title: "Allow local write?", detail: {}, status: "pending", response: null, createdAt: now, resolvedAt: null }];
@@ -162,10 +168,10 @@ test("task, transcript and hierarchy navigation preserve drafts, scrolling, targ
     await press("Summary"); await press("\r", 200);
     assert.deepEqual(inputResponse, { answers: { format: "Markdown", "Which format?": "Markdown", title: "Summary", "What title?": "Summary" } });
     assert.deepEqual(decisions, ["approval", "question"]);
-    assert.match(frame, /Message root/, "resolved automatic popup returns to the conversation");
+    assert.match(frame, /to root ·/, "resolved automatic popup returns to the conversation");
     await press("/tasks"); await press("\r");
     assert.match(frame, /ALL TASKS/);
-    assert.match(frame, /New task ›/, "tasks view keeps a composer");
+    assert.match(frame, /new task ·/, "tasks view keeps a composer");
     await press("/find nothing-matches"); await press("\r"); assert.match(frame, /No matching tasks/);
     await press("/find"); await press("\r"); await press("\r"); assert.match(frame, /Test task/);
     await press("/new"); await press("\r"); assert.match(frame, /Start a task/);
@@ -188,17 +194,25 @@ test("task, transcript and hierarchy navigation preserve drafts, scrolling, targ
     assert.match(frame, /SETTINGS/);
     await press("\r"); assert.match(frame, /MODEL/);
     await press("\u001b[B"); await press("\r");
+    await press("/settings"); await press("\r");
+    await press("\u001b[B"); await press("\r");
+    assert.match(frame, /SKILLS/);
+    assert.match(frame, /\[ \] @legacy-review/);
+    await press(" "); assert.match(frame, /\[x\] @legacy-review/);
+    await press("\r"); assert.match(frame, /Custom skills: legacy-review/);
     await press("New task draft"); await press("\r");
     assert.match(frame, /Test creation failed/);
     assert.match(frame, /New task draft/);
     rejectCreation = false; await press("\r", 200);
     assert.equal(creations.at(-1).prompt, "New task draft");
     assert.equal(creations.at(-1).routeOverrides.root, "mock");
-    assert.match(frame, /Message root/);
+    assert.deepEqual(creations.at(-1).skills, ["legacy-review"]);
+    assert.equal(creations.at(-1).capabilityMode, "custom");
+    assert.match(frame, /to root ·/);
     assert.match(frame, /New task draft/);
     Object.assign(stdout, { columns: 120, rows: 30 }); stdout.emit("resize"); await delay(100);
     await press("/agents"); await press("\r");
-    assert.match(frame, /AGENTS/); assert.match(frame, /TRANSCRIPT/);
+    assert.match(frame, /AGENTS/); assert.match(frame, /› New task draft/);
     assert.ok(frame.split("\n").length <= 30, frame);
   } finally { app.unmount(); app.cleanup(); stdin.destroy(); stdout.destroy(); }
 });

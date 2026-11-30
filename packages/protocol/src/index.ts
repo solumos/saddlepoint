@@ -709,7 +709,8 @@ export const ModelRouteCatalogSchema = z.object({
 });
 export type ModelRouteCatalog = z.infer<typeof ModelRouteCatalogSchema>;
 
-export const SkillSourceSchema = z.enum(["workspace", "shared", "claude"]);
+// Keep legacy source labels readable when connecting to an older daemon.
+export const SkillSourceSchema = z.enum(["workspace", "shared", "claude", "codex"]);
 export type SkillSource = z.infer<typeof SkillSourceSchema>;
 
 export const SkillScopeSchema = z.enum(["workspace", "global"]);

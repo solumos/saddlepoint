@@ -59,7 +59,7 @@ export function Composer({ client, snapshot, selectedSession, selectedAgent, ini
   const [submitting, setSubmitting] = useState(false);
   const [input, setInput] = useState("");
   const [inputRevision, setInputRevision] = useState(0);
-  const [message, setMessage] = useState("Connected");
+  const [message, setMessage] = useState("");
   const [sessionWorkspace, setSessionWorkspace] = useState(selectedSession?.workspace ?? initialWorkspace);
   const [taskProfile, setTaskProfile] = useState<TaskProfileRequest>("auto");
   const [routingProfile, setRoutingProfile] = useState("default");
@@ -649,9 +649,8 @@ export function Composer({ client, snapshot, selectedSession, selectedAgent, ini
 
   useEffect(() => { if (active) onMenu(interactiveInput); }, [active, interactiveInput, onMenu]);
   const menuSize = Math.max(1, height - 7);
+  const target = secretName ? `secret for ${secretName}` : selectedAgent ? `to ${selectedAgent.role}` : "new task";
   return <Box flexDirection="column" height={height} overflow="hidden">
-    <Text wrap="truncate-end" dimColor>{rootRoute || (automaticRoute || !selectedAgent?.routingPinned ? "Auto · Jev" : selectedAgent.route)} · {selectedAgent?.parentId ? selectedAgent.permission.approvalMode : approvalOverrideActive ? approvalMode : selectedSession?.permission.approvalMode ?? approvalMode}{pendingImages.length ? ` · ${pendingImages.length} images` : ""} · /settings</Text>
-    <Text wrap="truncate-end" color={message.includes("Error") ? "red" : "gray"}>{submitting ? "Sending…" : message}</Text>
       {picker && <Box flexDirection="column" paddingX={1} flexShrink={0}>
         <Text wrap="truncate-end" bold color="cyan">{picker.kind.toUpperCase()} <Text dimColor>search: {picker.query || "all"}</Text></Text>
         {pickerVisible.items.slice(0, menuSize).map((option, offset) => {
@@ -677,7 +676,8 @@ export function Composer({ client, snapshot, selectedSession, selectedAgent, ini
         <Text wrap="truncate-end" dimColor>↑↓ navigate · Enter/Tab insert · Esc close</Text>
       </Box>}
       <Box flexGrow={1} />
-      <Box height={2} flexShrink={0} overflow="hidden"><Text color={focused ? "magenta" : "gray"}>{secretName ? `Secret for ${secretName} › ` : selectedAgent ? `Message ${selectedAgent.role} › ` : "New task › "}</Text><TextInput key={inputRevision} focus={active && focused && !interactiveInput && !submitting} value={input} mask={secretName ? "•" : undefined} onChange={changeInput} onSubmit={(value) => void submit(value)} /></Box>
-      <Text dimColor wrap="truncate-end">{hint}</Text>
+      {(submitting || message) && <Text wrap="truncate-end" color={message.includes("Error") ? "red" : "gray"}>{submitting ? "Sending…" : message}</Text>}
+      <Box borderStyle="round" borderColor={focused ? "gray" : "blackBright"} paddingX={1} flexShrink={0} height={3} overflow="hidden"><Text color="magenta">{secretName ? "• " : "› "}</Text><TextInput key={inputRevision} focus={active && focused && !interactiveInput && !submitting} value={input} placeholder={secretName ? `Paste the value for ${secretName} · Enter saves · empty cancels` : selectedAgent ? `Message ${selectedAgent.role}…` : "Describe a new task…"} mask={secretName ? "•" : undefined} onChange={changeInput} onSubmit={(value) => void submit(value)} /></Box>
+      <Text dimColor wrap="truncate-end">{target} · {rootRoute || (automaticRoute || !selectedAgent?.routingPinned ? "Auto · Jev" : selectedAgent.route)} · {selectedAgent?.parentId ? selectedAgent.permission.approvalMode : approvalOverrideActive ? approvalMode : selectedSession?.permission.approvalMode ?? approvalMode}{pendingImages.length ? ` · ${pendingImages.length} images` : ""} · {hint}</Text>
     </Box>;
 }

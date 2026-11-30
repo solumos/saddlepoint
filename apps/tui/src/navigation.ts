@@ -6,28 +6,36 @@ import type { ConversationEntry } from "@saddlepoint/client";
 export { clean } from "./markdown.js";
 
 export type View = "tasks" | "conversation" | "agents" | "new";
-export interface TranscriptLine { id: string; offset: number; text: string; color?: "cyan" | "magenta" | "yellow" | "gray"; }
+export interface TranscriptLine { id: string; offset: number; text: string; prefix?: string; color?: "cyan" | "magenta" | "yellow" | "gray" | "red"; dim?: boolean; }
 export interface ScrollAnchor { id: string; offset: number; }
 
+// Default view is a chat: your prompts and the agent's answers. Steps (progress, tools) fold into one line;
+// errors and failures always show. The full audit trail stays in the durable event log.
 export function transcriptLines(entries: ConversationEntry[], width: number, expanded: boolean): TranscriptLine[] {
   const lines: TranscriptLine[] = [];
   let folded: ConversationEntry[] = [];
-  const add = (id: string, text: string, color?: TranscriptLine["color"], markdown = false) => {
+  const add = (id: string, text: string, style: Omit<TranscriptLine, "id" | "offset" | "text"> & { markdown?: boolean; marker?: string } = {}) => {
+    const { markdown, marker = "", ...rest } = style;
     let offset = 0;
-    for (const line of wrapAnsi(markdown ? renderMarkdown(text, width) : clean(text), Math.max(1, width), { hard: true, trim: false }).split("\n")) {
-      lines.push({ id, offset, text: line, color }); offset += clean(line).length + 1;
-    }
+    const body = wrapAnsi(markdown ? renderMarkdown(text, width - 2) : clean(text), Math.max(1, width - 2), { hard: true, trim: false }).split("\n");
+    body.forEach((line, index) => {
+      lines.push({ id, offset, text: line, ...rest, prefix: index === 0 ? marker.padEnd(2) : "  " }); offset += clean(line).length + 1;
+    });
   };
   const flush = () => {
     if (!folded.length) return;
-    add(folded[0]!.id, `  ▸ ${folded.length} progress / tool updates · Ctrl+O to expand`, "gray"); folded = [];
+    add(folded[0]!.id, `${folded.length} ${folded.length === 1 ? "step" : "steps"} · Ctrl+O to expand`, { marker: "▸", color: "gray" }); folded = [];
   };
+  const step = (entry: ConversationEntry) => entry.phase === "commentary" || entry.phase === "tool";
   for (const entry of entries) {
-    if (!expanded && (entry.phase === "commentary" || entry.phase === "tool")) { folded.push(entry); continue; }
+    if (!expanded && step(entry)) { folded.push(entry); continue; }
     flush();
-    add(`${entry.id}-heading`, entry.role === "user" ? "YOU" : entry.role === "assistant" ? entry.phase === "commentary" ? "PROGRESS" : "RESPONSE" : "ACTIVITY", entry.role === "user" ? "magenta" : entry.role === "system" ? "yellow" : "cyan");
-    add(entry.id, entry.text, undefined, entry.role === "assistant" && entry.phase !== "tool");
-    add(`${entry.id}-space`, "");
+    if (entry.role === "user") add(entry.id, entry.text, { marker: "›", color: "magenta" });
+    else if (entry.phase === "tool") add(entry.id, entry.text, { marker: "⎿", color: "gray" });
+    else if (entry.role === "system") add(entry.id, entry.text, { marker: "!", color: entry.phase === "error" || entry.text.startsWith("Agent failed") ? "red" : "yellow" });
+    else if (entry.phase === "commentary") add(entry.id, entry.text, { marker: "⋯", dim: true, markdown: true });
+    else add(entry.id, entry.text, { marker: "●", markdown: true });
+    if (!(expanded && step(entry))) add(`${entry.id}-space`, "");
   }
   flush();
   return lines;

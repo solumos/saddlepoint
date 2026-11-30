@@ -176,10 +176,11 @@ export function App({ client, initial, initialWorkspace, initialModels, initialS
     stdin.on("data", onKey); return () => { stdin.off("data", onKey); };
   }, [stdin, view, wideTree, dialog, menuOpen, threadKey, lines, newestSequence, nextBefore, loading]);
   const renderTranscript = () => <Box flexDirection="column" flexGrow={1} width={width} height={bodyHeight} overflow="hidden">
-    <Text dimColor wrap="truncate-end">TRANSCRIPT · {loading ? "Loading history…" : nextBefore !== null ? "PgUp / Home loads older history" : "Beginning of conversation available"}</Text>
-    {visible.lines.map((line, index) => <Text key={`${line.id}-${line.offset}-${index}`} wrap="truncate-end" color={line.color}>{line.text || " "}</Text>)}
+    <Text dimColor wrap="truncate-end">{loading ? "Loading history…" : nextBefore !== null && visible.start === 0 ? "↑ PgUp / Home loads older history" : " "}</Text>
+    {visible.lines.map((line, index) => <Text key={`${line.id}-${line.offset}-${index}`} wrap="truncate-end" color={line.color} dimColor={line.dim}><Text color={line.color ?? "cyan"}>{line.prefix ?? ""}</Text>{line.text || " "}</Text>)}
     <Box flexGrow={1} />
-    <Text color={thread.anchor ? "yellow" : "gray"} wrap="truncate-end">{thread.anchor ? `${visible.below} lines below${newestSequence > thread.seenSequence ? " · New output below" : ""} · End follows latest` : "Following latest"} · Ctrl+O {thread.expanded ? "folds" : "expands"} progress</Text>
+    {thread.anchor ? <Text color="yellow" wrap="truncate-end">{visible.below} lines below{newestSequence > thread.seenSequence ? " · New output below" : ""} · End follows latest</Text>
+      : <Text dimColor wrap="truncate-end">{thread.expanded ? "Showing all steps · Ctrl+O hides them" : " "}</Text>}
   </Box>;
   const treeWindow = suggestionWindow(rows, treeIndex, Math.max(1, bodyHeight - 4));
   const highlightedAgent = rows[Math.min(treeIndex, rows.length - 1)]?.agent;
@@ -195,10 +196,10 @@ export function App({ client, initial, initialWorkspace, initialModels, initialS
     return task && agent ? [{ key: `${task.id}/${agent.logicalId}`, session: task, agent }] : [];
   })];
   const activeComposer = (view === "conversation" || view === "agents") && selected ? threadKey : "new";
-  const hint = view === "tasks" ? "↑↓ select · Enter on empty opens · type to start a task · /find · /active · / commands"
-    : view === "agents" ? "↑↓ select · ←→ branches · Enter on empty opens · Esc back · / commands"
-    : view === "new" ? "Enter starts the task · Esc back · / commands"
-    : "Enter send · ↑↓ PgUp/PgDn scroll · End live · Ctrl+O progress · Esc back · / commands";
+  const hint = view === "tasks" ? "↑↓ select · Enter on empty opens · / commands"
+    : view === "agents" ? "↑↓ ←→ tree · Enter on empty opens · Esc back"
+    : view === "new" ? "Esc back · / commands"
+    : "/ commands · Ctrl+O steps · Esc back";
   const onMenu = useCallback((open: boolean) => setMenuOpen(open), []);
   return <Box flexDirection="column" height={Math.max(12, size.rows - 1)} paddingX={1} overflow="hidden">
     <Text bold color="magenta" wrap="truncate-end">SADDLEPOINT · {view === "tasks" ? "Tasks" : view === "new" ? "New task" : `${clean(session?.title ?? "Loading task…")} → ${agentPath(selected, hierarchy).map((agent) => agent.role).join(" → ")}`}</Text>
