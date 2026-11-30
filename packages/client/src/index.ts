@@ -85,7 +85,7 @@ export class HarnessClient {
   get baseUrl(): string { return `http://${this.connection.host}:${this.connection.port}`; }
 
   async health(): Promise<boolean> {
-    try { return (await fetch(`${this.baseUrl}/health`)).ok; } catch { return false; }
+    try { return (await fetch(`${this.baseUrl}/health`, { signal: AbortSignal.timeout(2_000) })).ok; } catch { return false; }
   }
 
   async snapshot(): Promise<Snapshot> {

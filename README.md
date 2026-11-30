@@ -12,12 +12,25 @@ pnpm build
 pnpm dev:electron
 ```
 
-Electron launches the daemon automatically. For the TUI, start both processes:
+Both clients start a background daemon automatically. For the TUI:
 
 ```bash
-pnpm dev:daemon
 pnpm dev:tui
 ```
+
+To install the terminal command from this checkout:
+
+```bash
+pnpm --dir apps/tui link --global
+cd /path/to/your/project
+saddlepoint
+```
+
+Run `saddlepoint` from any project directory, or use `saddlepoint --workspace /path/to/project`.
+It reuses that workspace's daemon or starts one on a free local port. No second terminal is needed.
+Closing the TUI leaves the daemon and its tasks running; the next launch reconnects.
+Startup errors are logged to `.saddlepoint/daemon.log` (or `$SADDLEPOINT_HOME/daemon.log`).
+The global link follows this checkout; rebuild with `pnpm build` after source changes.
 
 Copy [saddlepoint.example.yaml](./saddlepoint.example.yaml) to `saddlepoint.yaml` to configure multiple routes. Configuration is loaded from `saddlepoint.yaml`, then `.saddlepoint/config.yaml`, then the built-in API routes. Electron’s Settings view provides an exact validated JSON editor for every route, profile, tool, and MCP setting; changes reload without losing active persisted state. Only host/port changes require a daemon restart.
 

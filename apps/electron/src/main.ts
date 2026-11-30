@@ -1,13 +1,13 @@
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } from "electron";
-import { execFile, spawn } from "node:child_process";
+import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { discoverDaemon, HarnessClient } from "@saddlepoint/client";
-import { PROTOCOL_VERSION } from "@saddlepoint/protocol";
+import { HarnessClient } from "@saddlepoint/client";
+import { connectOrLaunchDaemon } from "@saddlepoint/client/launch";
 
 app.setName("Saddlepoint");
 const execFileAsync = promisify(execFile);
@@ -112,66 +112,15 @@ async function daemonBuildId(daemonEntry: string): Promise<string> {
   return hash.digest("hex");
 }
 
-async function stopIncompatibleDaemon(candidate: HarnessClient): Promise<void> {
-  try { await candidate.rpc("daemon.shutdown"); } catch {
-    const pid = candidate.connection.pid;
-    if (!pid || pid === process.pid) throw new Error("The existing Saddlepoint daemon is incompatible and could not be stopped safely");
-    try { process.kill(pid, "SIGTERM"); } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
-    }
-  }
-  for (let attempt = 0; attempt < 50; attempt += 1) {
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    if (!await candidate.health()) return;
-  }
-  throw new Error("The incompatible Saddlepoint daemon did not stop");
-}
-
 async function connect(): Promise<HarnessClient> {
   const daemonEntry = require.resolve("@saddlepoint/daemon");
   expectedDaemonBuildId ??= daemonBuildId(daemonEntry);
-  const buildId = await expectedDaemonBuildId;
-  let existing: HarnessClient | undefined;
-  try {
-    const candidate = new HarnessClient(await discoverDaemon(workspace));
-    if (await candidate.health()) existing = candidate;
-  } catch {
-    // No discoverable live daemon; launch below.
-  }
-  if (existing) {
-    if (existing.connection.protocolVersion === PROTOCOL_VERSION && existing.connection.buildId === buildId) {
-      await existing.snapshot();
-      return existing;
-    }
-    await stopIncompatibleDaemon(existing);
-  }
-  const child = spawn(process.execPath, [daemonEntry, "--workspace", workspace, "--port", "0", "--build-id", buildId], {
-    cwd: workspace,
-    detached: false,
-    stdio: ["ignore", "ignore", "pipe"],
+  return connectOrLaunchDaemon({
+    workspace,
+    daemonEntry,
+    buildId: await expectedDaemonBuildId,
     env: daemonEnvironment(),
   });
-  const daemonErrors: string[] = [];
-  let daemonExit: string | undefined;
-  child.stderr.on("data", (chunk: Buffer) => {
-    daemonErrors.push(chunk.toString());
-    if (daemonErrors.join("").length > 16_000) daemonErrors.shift();
-  });
-  child.once("error", (error) => { daemonExit = error.message; });
-  child.once("exit", (code, signal) => { daemonExit = `exited with ${signal ?? code ?? "unknown status"}`; });
-  child.unref();
-  for (let attempt = 0; attempt < 300; attempt += 1) {
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    try {
-      const candidate = new HarnessClient(await discoverDaemon(workspace));
-      if (await candidate.health()) return candidate;
-    } catch {
-      // Keep waiting for the daemon state file.
-    }
-    if (daemonExit) break;
-  }
-  const detail = daemonErrors.join("").trim();
-  throw new Error(`Unable to launch the Saddlepoint daemon${daemonExit ? `: ${daemonExit}` : " within 30 seconds"}${detail ? `\n${detail.slice(-4_000)}` : ""}`);
 }
 
 async function createWindow(): Promise<void> {
