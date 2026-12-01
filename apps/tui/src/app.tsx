@@ -305,6 +305,7 @@ export function App({ client, initial, initialWorkspace, initialModels, initialS
             modelLabel={welcomeModelLabel}
             activeTasks={activeTasksCount}
             pendingDecisions={allPending.length}
+            width={width}
           />
         )}
 
