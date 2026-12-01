@@ -169,7 +169,7 @@ export function Composer({ client, snapshot, selectedSession, selectedAgent, ini
         });
       } else if (kind === "settings") {
         const descriptions: Record<string, string> = {
-          "routing-models": "Enable providers, models and thinking levels", accounts: "Connect Claude or OpenRouter", "default-model": "Persist the default model", "auto-routing": "Automatic Jev routing on/off",
+          "routing-models": "Enable providers, models and thinking levels", accounts: "Connect Gemini, Claude or OpenRouter", "default-model": "Persist the default model", "auto-routing": "Automatic Jev routing on/off",
           credential: "Store an API credential in Keychain", skill: "Create, edit, duplicate, or delete skills", try: "Try a tool", "mcp-add": "Add an MCP server",
           mcp: "MCP connection status", "local-tool": "Scaffold a local MCP tool", config: "Edit the full configuration in $EDITOR",
         };
@@ -275,7 +275,14 @@ export function Composer({ client, snapshot, selectedSession, selectedAgent, ini
     } else {
       const option = pickerOptions[picker.index] ?? pickerOptions[0];
       if (!option) { setMessage(`No matching ${picker.kind}`); return; }
-      if (picker.kind === "accounts") { setPicker(undefined); void submit(`/login ${option.id}`); return; }
+      if (picker.kind === "accounts") {
+        setPicker(undefined);
+        // Key-only providers have no login flow; store the credential instead.
+        const connection = ACCOUNT_CONNECTIONS.find((item) => item.id === option.id);
+        const credential = connection && "credential" in connection ? connection.credential : undefined;
+        void submit(credential ? `/credential ${credential}` : `/login ${option.id}`);
+        return;
+      }
       if (picker.kind === "routing") {
         setDraft({ routingProfile: option.id, rootRoute: "" });
         setMessage(`Next task will use routing profile ${option.id}`);
@@ -512,7 +519,7 @@ export function Composer({ client, snapshot, selectedSession, selectedAgent, ini
           {submitting ? "Sending…" : message}
         </Text>
       )}
-      <Box borderStyle="round" borderColor={badge.color === "yellow" ? "yellow" : active ? "gray" : "blackBright"} paddingX={1} height={3} overflow="hidden">
+      <Box borderStyle="round" borderColor={badge.color === "yellow" ? "yellow" : active ? "gray" : "blackBright"} paddingX={1} height={3} width="100%" overflow="hidden">
         <Text color="magenta">{secretName ? "• " : "› "}</Text>
         <TextInput
           key={inputRevision}
@@ -524,14 +531,22 @@ export function Composer({ client, snapshot, selectedSession, selectedAgent, ini
           onSubmit={(value) => void submit(value)}
         />
       </Box>
-      <Text dimColor wrap="truncate-end">
-        {target} · {dirLabel} · {selectedAgent ? `${routeSummary(selectedAgent)} · /route` : "Configured routing"}
-        {draft.rootRoute || draft.automaticRoute ? ` · Next: ${draft.rootRoute || "Auto"}` : ""}
-        {" · "}
-        <Text color={badge.color} bold={badge.color === "yellow"}>{badge.label}</Text>
-        {draft.pendingImages.length ? ` · ${draft.pendingImages.length} images` : ""}
-        {" · "}{hint}
-      </Text>
+      <Box justifyContent="space-between" width="100%" gap={2}>
+        <Box flexShrink={1}>
+          <Text dimColor wrap="truncate-end">
+            {target} · {dirLabel} · {selectedAgent
+              ? `${routeSummary(selectedAgent)} · /route${draft.rootRoute || draft.automaticRoute ? ` · Next: ${draft.rootRoute || "Auto"}` : ""}`
+              : draft.rootRoute || draft.automaticRoute ? `Next: ${draft.rootRoute || "Auto"}` : "Default routing"}
+            {draft.pendingImages.length ? ` · ${draft.pendingImages.length} images` : ""}
+          </Text>
+        </Box>
+        <Box flexShrink={0}>
+          <Text dimColor wrap="truncate-end">
+            <Text color={badge.color} bold={badge.color === "yellow"}>{badge.label}</Text>
+            {" · "}{hint}
+          </Text>
+        </Box>
+      </Box>
     </Box>
   );
 }

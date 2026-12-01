@@ -151,8 +151,10 @@ test("conversation-first landing, resume/agents overlays, expandable live progre
 
   try {
     await delay(150);
-    // 1. Conversation-first landing: welcome banner + ready composer (not a tasks screen!)
-    assert.match(allOutput, /SADDLEPOINT/);
+    // 1. Conversation-first landing: full-screen welcome banner + ready composer (never duplicated!)
+    assert.match(frame, /SADDLEPOINT/);
+    assert.equal((frame.match(/SADDLEPOINT/g) ?? []).length, 1, "welcome banner renders once");
+    assert.ok(frame.split("\n").length >= 24, `welcome view fills terminal height (${frame.split("\n").length} lines)`);
     assert.match(frame, /new chat ·/);
     assert.match(frame, /contained/);
 

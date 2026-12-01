@@ -11,6 +11,14 @@ function renderLines(text: string, width: number, markdown: boolean): string[] {
   return wrapAnsi(formatted, safeWidth, { hard: true, trim: false }).split("\n");
 }
 
+export function estimateBlockLines(block: TranscriptBlock, width: number, expanded: boolean): number {
+  if (block.kind === "steps") {
+    if (!expanded) return 2; // 1 line + marginBottom
+    return block.entries.reduce((sum, entry) => sum + renderLines(entry.text, width, entry.phase !== "tool").length, 0) + 1;
+  }
+  return renderLines(block.text, width, block.kind === "answer").length + 1;
+}
+
 function PrefixedBlock({ marker, markerColor, text, width, markdown = false, color, dim = false }: {
   marker: string;
   markerColor?: "cyan" | "magenta" | "yellow" | "gray" | "red" | "green";

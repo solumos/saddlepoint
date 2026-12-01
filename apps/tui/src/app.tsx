@@ -10,15 +10,14 @@ import { CommandOutput, Decisions } from "./decisions.js";
 import { watchSession, type ConnectionState } from "./live.js";
 import { agentPath, buildTranscriptBlocks, clean, partitionConversation, type TranscriptBlock } from "./navigation.js";
 import { AgentsOverlay, HelpOverlay, ResumeOverlay } from "./overlays.js";
-import { LiveTurnView, TranscriptBlockView } from "./transcript.js";
+import { estimateBlockLines, LiveTurnView, TranscriptBlockView } from "./transcript.js";
 import { WelcomeBanner } from "./welcome.js";
 
 const TERMINAL = new Set(["completed", "failed", "cancelled"]);
 const ACTIVE_AGENT = new Set(["running", "queued", "waiting_tool"]);
 
 type StaticItem =
-  | { id: string; kind: "welcome"; workspace: string; modelLabel: string; activeTasks: number; pendingDecisions: number }
-  | { id: string; kind: "header"; title: string; breadcrumb: string; hasOlder: boolean; loading: boolean }
+  | { id: string; kind: "header"; title: string; breadcrumb: string; hasOlder: boolean }
   | { id: string; kind: "block"; block: TranscriptBlock };
 
 export function App({ client, initial, initialWorkspace, initialModels, initialSkills, initialSessionId, initialRoute }: {
@@ -145,7 +144,6 @@ export function App({ client, initial, initialWorkspace, initialModels, initialS
 
   const toggleExpand = useCallback(() => {
     setExpandedByThread((current) => ({ ...current, [threadKey]: !current[threadKey] }));
-    setStaticEpoch((epoch) => epoch + 1);
   }, [threadKey]);
 
   const handleOverlay = useCallback((target: OverlayKind | "decisions") => {
@@ -182,7 +180,6 @@ export function App({ client, initial, initialWorkspace, initialModels, initialS
       }
       return;
     }
-    // "follow" is a no-op with native scrollback; keep notice clean.
     setNotice("");
   }, [openThread, toggleExpand, sessionId, nextBefore, loading, overlay, selected, root]);
 
@@ -199,9 +196,12 @@ export function App({ client, initial, initialWorkspace, initialModels, initialS
 
   const width = Math.max(20, size.columns - 2);
   const selectedBusy = Boolean(selected && ACTIVE_AGENT.has(selected.status));
+  const hydrated = Boolean(session && selected && nextBefore !== undefined);
   const entries = useMemo(
-    () => session && selected ? agentConversation(session, selected, agents, events, { includeTools: true, includePrompt: nextBefore === null }) : [],
-    [session, selected, agents, events, nextBefore],
+    () => hydrated && session && selected
+      ? agentConversation(session, selected, agents, events, { includeTools: true, includePrompt: nextBefore === null })
+      : [],
+    [hydrated, session, selected, agents, events, nextBefore],
   );
   const { committed, live: liveEntries } = useMemo(() => partitionConversation(entries, selectedBusy), [entries, selectedBusy]);
   const committedBlocks = useMemo(() => buildTranscriptBlocks(committed), [committed]);
@@ -215,17 +215,10 @@ export function App({ client, initial, initialWorkspace, initialModels, initialS
     ? `Model: ${initialRoute}`
     : defaultModelEntry ? `${defaultModelEntry.displayName} (${defaultModelEntry.provider})` : "Configured routing";
 
+  // Static items ONLY emit committed conversation turns once the session is hydrated,
+  // preventing duplicate banners or out-of-order history prepends.
   const staticItems: StaticItem[] = useMemo(() => {
-    if (!session || !selected) {
-      return [{
-        id: `welcome-${staticEpoch}`,
-        kind: "welcome",
-        workspace: initialWorkspace,
-        modelLabel: welcomeModelLabel,
-        activeTasks: activeTasksCount,
-        pendingDecisions: allPending.length,
-      }];
-    }
+    if (!hydrated || !session || !selected) return [];
     const breadcrumb = agentPath(selected, hierarchy).map((agent) => clean(agent.role)).join(" → ");
     return [
       {
@@ -233,12 +226,24 @@ export function App({ client, initial, initialWorkspace, initialModels, initialS
         kind: "header",
         title: clean(session.title),
         breadcrumb,
-        hasOlder: nextBefore !== null && nextBefore !== undefined,
-        loading,
+        hasOlder: nextBefore !== null,
       },
       ...committedBlocks.map((block) => ({ id: `${threadKey}-${staticEpoch}-${block.id}`, kind: "block" as const, block })),
     ];
-  }, [session, selected, hierarchy, threadKey, staticEpoch, initialWorkspace, welcomeModelLabel, activeTasksCount, allPending.length, nextBefore, loading, committedBlocks]);
+  }, [hydrated, session, selected, hierarchy, threadKey, staticEpoch, nextBefore, committedBlocks]);
+
+  // Estimate vertical lines already committed to <Static> so short conversations fill
+  // the full terminal height with the composer anchored at the bottom, while long
+  // conversations naturally scroll with zero extra blank space.
+  const staticLines = useMemo(() => {
+    if (!staticItems.length) return 0;
+    return staticItems.reduce((sum, item) => {
+      if (item.kind === "header") return sum + (item.hasOlder ? 3 : 2);
+      return sum + estimateBlockLines(item.block, width, expanded);
+    }, 0);
+  }, [staticItems, width, expanded]);
+
+  const dynamicMinHeight = Math.max(0, size.rows - 1 - staticLines);
 
   const composerItems = [
     { key: "new", session: undefined, agent: undefined },
@@ -252,164 +257,175 @@ export function App({ client, initial, initialWorkspace, initialModels, initialS
   const onMenu = useCallback((open: boolean) => setMenuOpen(open), []);
   const dialogHeight = Math.min(20, Math.max(10, size.rows - 4));
   const hint = selected && root && selected.logicalId !== root.logicalId
-    ? "Shift+Tab mode · Ctrl+O steps · Esc Root · /help"
-    : "Shift+Tab mode · Ctrl+O steps · /resume · /help";
+    ? "Esc Root · Ctrl+O · /help"
+    : "Shift+Tab · Ctrl+O · /help";
 
   return (
-    <Box flexDirection="column" paddingX={1}>
-      <Static key={`${threadKey}-${staticEpoch}`} items={staticItems}>
-        {(item) => {
-          if (item.kind === "welcome") {
-            return (
-              <WelcomeBanner
-                key={item.id}
-                workspace={item.workspace}
-                modelLabel={item.modelLabel}
-                activeTasks={item.activeTasks}
-                pendingDecisions={item.pendingDecisions}
-              />
-            );
-          }
-          if (item.kind === "header") {
-            return (
-              <Box key={item.id} flexDirection="column" marginBottom={1}>
-                <Text color="gray" wrap="truncate-end">
-                  ── <Text bold color="magenta">{item.title}</Text> · <Text color="cyan">{item.breadcrumb}</Text> ──
-                </Text>
-                {item.hasOlder && (
-                  <Text dimColor>{item.loading ? "Loading earlier messages…" : "↑ /history loads earlier messages"}</Text>
-                )}
-              </Box>
-            );
-          }
-          return <TranscriptBlockView key={item.id} block={item.block} width={width} expanded={expanded} />;
-        }}
-      </Static>
-
-      {/* Live dynamic region pinned cleanly at the bottom */}
-      {session && selected && liveEntries.length > 0 && (
-        <LiveTurnView entries={liveEntries} width={width} expanded={expanded} />
-      )}
-
-      {!modalActive && (
-        <TurnActivity
-          session={session}
-          agents={session ? agents : []}
-          activities={activities}
-          connection={connection}
-          submitting={false}
-          expanded={expanded}
-        />
-      )}
-
-      {!modalActive && session && (
-        <ActiveAgentsBar
-          hierarchy={hierarchy}
-          selectedLogicalId={selected?.logicalId}
-          activities={activities}
-          pendingApprovals={allPending}
-          expanded={expanded}
-          connection={connection}
-        />
-      )}
-
-      {/* Subtle status alert bar for pending decisions or background work when not viewing them */}
-      {!modalActive && (allPending.length > 0 || notice || (!session && activeTasksCount > 0)) && (
-        <Text color={allPending.length > 0 ? "yellow" : "gray"} wrap="truncate-end">
-          {allPending.length > 0
-            ? `! ${allPending.length} pending ${allPending.length === 1 ? "decision" : "decisions"} (${allPending.slice(0, 2).map((approval) => snapshot.agents.find((agent) => agent.id === approval.agentId)?.role ?? "Agent").join(", ")}) · /decisions`
-            : !session && activeTasksCount > 0
-              ? `● ${activeTasksCount} active ${activeTasksCount === 1 ? "task" : "tasks"} running · /resume to switch`
-              : ""}
-          {notice ? `${allPending.length > 0 || (!session && activeTasksCount > 0) ? " · " : ""}${clean(notice)}` : ""}
-        </Text>
-      )}
-
-      {/* Inline cards & lightweight overlays */}
-      {output !== undefined && !decisions && (
-        <CommandOutput text={output} close={() => setOutput(undefined)} height={dialogHeight} />
-      )}
-
-      {decisions && (
-        <Decisions
-          key="decisions"
-          approvals={allPending}
-          agents={snapshot.agents}
-          sessions={snapshot.sessions}
-          inspect={(id) => {
-            const agent = snapshot.agents.find((item) => item.id === id);
-            if (agent) { setDecisions(false); openThread(agent.sessionId, agent.logicalId); }
+    <Box flexDirection="column" paddingX={1} width={size.columns}>
+      {staticItems.length > 0 && (
+        <Static key={`${threadKey}-${staticEpoch}`} items={staticItems}>
+          {(item) => {
+            if (item.kind === "header") {
+              const label = `── ${item.title} · ${item.breadcrumb} `;
+              const rule = "─".repeat(Math.max(2, width - label.length));
+              return (
+                <Box key={item.id} flexDirection="column" width={width} marginBottom={1}>
+                  <Text color="gray" wrap="truncate-end">
+                    ── <Text bold color="magenta">{item.title}</Text> · <Text color="cyan">{item.breadcrumb}</Text> {rule}
+                  </Text>
+                  {item.hasOlder && (
+                    <Text dimColor>↑ /history loads earlier messages</Text>
+                  )}
+                </Box>
+              );
+            }
+            return <TranscriptBlockView key={item.id} block={item.block} width={width} expanded={expanded} />;
           }}
-          close={() => setDecisions(false)}
-          height={dialogHeight}
-          reply={async (approval, message) => {
-            await client.commandAgent(approval.agentId, { type: "steer", message, images: [] });
-            await refresh();
-          }}
-          resolve={async (approval, approved, response, always) => {
-            const result = await client.resolveApproval(approval.id, approved, approval.kind === "plan", response, always) as { id?: string } | null;
-            await refresh();
-            if (approval.kind === "plan" && approved && result?.id) { setDecisions(false); openSession(result.id); }
-          }}
-        />
+        </Static>
       )}
 
-      {!decisions && output === undefined && overlay === "resume" && (
-        <ResumeOverlay
-          sessions={snapshot.sessions}
-          agents={snapshot.agents}
-          approvals={allPending}
-          activities={activities}
-          initialQuery={resumeQuery}
-          initialActiveOnly={resumeActiveOnly}
-          height={dialogHeight}
-          onSelect={(id) => openSession(id)}
-          onNew={() => openThread(undefined, undefined)}
-          onClose={() => setOverlay(null)}
-        />
-      )}
-
-      {!decisions && output === undefined && overlay === "agents" && session && (
-        <AgentsOverlay
-          sessionTitle={session.title}
-          hierarchy={hierarchy}
-          selectedLogicalId={selected?.logicalId}
-          activities={activities}
-          approvals={allPending}
-          height={dialogHeight}
-          onSelect={(nextLogical) => openThread(session.id, nextLogical)}
-          onClose={() => setOverlay(null)}
-        />
-      )}
-
-      {!decisions && output === undefined && overlay === "help" && (
-        <HelpOverlay onClose={() => setOverlay(null)} />
-      )}
-
-      {/* Per-conversation Composers (kept mounted with display="none" so drafts survive switching) */}
-      {composerItems.map((item) => (
-        <Box key={item.key} display={activeComposer === item.key && !modalActive ? "flex" : "none"} flexDirection="column">
-          <Composer
-            client={client}
-            snapshot={snapshot}
-            selectedSession={item.session}
-            selectedAgent={item.agent}
-            initialWorkspace={initialWorkspace}
-            initialModels={initialModels}
-            initialSkills={initialSkills}
-            initialRoute={item.key === "new" ? initialRoute : undefined}
-            refresh={refresh}
-            onSession={openSession}
-            onOverlay={handleOverlay}
-            onAction={handleAction}
-            hint={hint}
-            onMenu={onMenu}
-            onOutput={setOutput}
-            active={activeComposer === item.key && !modalActive}
-            maxMenuHeight={Math.max(10, size.rows - 8)}
+      {/* Dynamic region: fills remaining viewport height on short sessions / fresh chat */}
+      <Box flexDirection="column" width={width} minHeight={dynamicMinHeight}>
+        {!sessionId && (
+          <WelcomeBanner
+            workspace={initialWorkspace}
+            modelLabel={welcomeModelLabel}
+            activeTasks={activeTasksCount}
+            pendingDecisions={allPending.length}
           />
-        </Box>
-      ))}
+        )}
+
+        {sessionId && !hydrated && (
+          <Text dimColor>{loading ? "Loading session history…" : "Opening session…"}</Text>
+        )}
+
+        {session && selected && liveEntries.length > 0 && (
+          <LiveTurnView entries={liveEntries} width={width} expanded={expanded} />
+        )}
+
+        {/* Push live controls + composer cleanly to the bottom of the screen */}
+        <Box flexGrow={1} />
+
+        {!modalActive && (
+          <TurnActivity
+            session={session}
+            agents={session ? agents : []}
+            activities={activities}
+            connection={connection}
+            submitting={false}
+            expanded={expanded}
+          />
+        )}
+
+        {!modalActive && session && (
+          <ActiveAgentsBar
+            hierarchy={hierarchy}
+            selectedLogicalId={selected?.logicalId}
+            activities={activities}
+            pendingApprovals={allPending}
+            expanded={expanded}
+            connection={connection}
+          />
+        )}
+
+        {/* Subtle status alert bar for pending decisions or background work when not viewing them */}
+        {!modalActive && (allPending.length > 0 || notice || (!sessionId && activeTasksCount > 0)) && (
+          <Text color={allPending.length > 0 ? "yellow" : "gray"} wrap="truncate-end">
+            {allPending.length > 0
+              ? `! ${allPending.length} pending ${allPending.length === 1 ? "decision" : "decisions"} (${allPending.slice(0, 2).map((approval) => snapshot.agents.find((agent) => agent.id === approval.agentId)?.role ?? "Agent").join(", ")}) · /decisions`
+              : !sessionId && activeTasksCount > 0
+                ? `● ${activeTasksCount} active ${activeTasksCount === 1 ? "task" : "tasks"} running · /resume to switch`
+                : ""}
+            {notice ? `${allPending.length > 0 || (!sessionId && activeTasksCount > 0) ? " · " : ""}${clean(notice)}` : ""}
+          </Text>
+        )}
+
+        {/* Inline cards & lightweight overlays */}
+        {output !== undefined && !decisions && (
+          <CommandOutput text={output} close={() => setOutput(undefined)} height={dialogHeight} />
+        )}
+
+        {decisions && (
+          <Decisions
+            key="decisions"
+            approvals={allPending}
+            agents={snapshot.agents}
+            sessions={snapshot.sessions}
+            inspect={(id) => {
+              const agent = snapshot.agents.find((item) => item.id === id);
+              if (agent) { setDecisions(false); openThread(agent.sessionId, agent.logicalId); }
+            }}
+            close={() => setDecisions(false)}
+            height={dialogHeight}
+            reply={async (approval, message) => {
+              await client.commandAgent(approval.agentId, { type: "steer", message, images: [] });
+              await refresh();
+            }}
+            resolve={async (approval, approved, response, always) => {
+              const result = await client.resolveApproval(approval.id, approved, approval.kind === "plan", response, always) as { id?: string } | null;
+              await refresh();
+              if (approval.kind === "plan" && approved && result?.id) { setDecisions(false); openSession(result.id); }
+            }}
+          />
+        )}
+
+        {!decisions && output === undefined && overlay === "resume" && (
+          <ResumeOverlay
+            sessions={snapshot.sessions}
+            agents={snapshot.agents}
+            approvals={allPending}
+            activities={activities}
+            initialQuery={resumeQuery}
+            initialActiveOnly={resumeActiveOnly}
+            height={dialogHeight}
+            onSelect={(id) => openSession(id)}
+            onNew={() => openThread(undefined, undefined)}
+            onClose={() => setOverlay(null)}
+          />
+        )}
+
+        {!decisions && output === undefined && overlay === "agents" && session && (
+          <AgentsOverlay
+            sessionTitle={session.title}
+            hierarchy={hierarchy}
+            selectedLogicalId={selected?.logicalId}
+            activities={activities}
+            approvals={allPending}
+            height={dialogHeight}
+            onSelect={(nextLogical) => openThread(session.id, nextLogical)}
+            onClose={() => setOverlay(null)}
+          />
+        )}
+
+        {!decisions && output === undefined && overlay === "help" && (
+          <HelpOverlay onClose={() => setOverlay(null)} />
+        )}
+
+        {/* Per-conversation Composers (kept mounted with display="none" so drafts survive switching) */}
+        {composerItems.map((item) => (
+          <Box key={item.key} display={activeComposer === item.key && !modalActive ? "flex" : "none"} flexDirection="column" width="100%">
+            <Composer
+              client={client}
+              snapshot={snapshot}
+              selectedSession={item.session}
+              selectedAgent={item.agent}
+              initialWorkspace={initialWorkspace}
+              initialModels={initialModels}
+              initialSkills={initialSkills}
+              initialRoute={item.key === "new" ? initialRoute : undefined}
+              refresh={refresh}
+              onSession={openSession}
+              onOverlay={handleOverlay}
+              onAction={handleAction}
+              hint={hint}
+              onMenu={onMenu}
+              onOutput={setOutput}
+              active={activeComposer === item.key && !modalActive}
+              maxMenuHeight={Math.max(10, size.rows - 8)}
+            />
+          </Box>
+        ))}
+      </Box>
     </Box>
   );
 }

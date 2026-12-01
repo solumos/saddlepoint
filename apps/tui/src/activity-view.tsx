@@ -48,7 +48,7 @@ export function TurnActivity({ session, agents, activities, connection, submitti
   const visibleSteps = expanded ? steps.slice(-8) : [];
 
   return (
-    <Box flexDirection="column" marginTop={1}>
+    <Box flexDirection="column">
       <Text color={color} bold wrap="truncate-end">
         {icon} {label}
         {!disconnected && !submitting && status && (
