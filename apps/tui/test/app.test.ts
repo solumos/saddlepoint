@@ -323,3 +323,72 @@ test("conversation-first landing, resume/agents overlays, expandable live progre
     stdout.destroy();
   }
 });
+
+test("composer wraps long lines across rows and Ctrl+C prompts before double Ctrl+C exits", async () => {
+  const stdin = new PassThrough();
+  Object.assign(stdin, { isTTY: true, setRawMode() {}, ref() {}, unref() {} });
+  const stdout = new PassThrough();
+  Object.assign(stdout, { columns: 60, rows: 24, isTTY: true });
+  let frame = "";
+  stdout.on("data", (data) => { const text = clean(String(data)); if (text.trim()) frame = text; });
+
+  const snapshot: Snapshot = { protocolVersion: PROTOCOL_VERSION, sessions: [], agents: [], approvals: [], artifacts: [], lastSequence: 0 };
+  const client = {
+    snapshot: async () => structuredClone(snapshot),
+    subscribe: (_since: number, _onEvent: unknown, onState?: (s: "open" | "closed" | "error") => void) => {
+      queueMicrotask(() => onState?.("open"));
+      return () => {};
+    },
+    rpc: async () => ({ events: [], nextBefore: null }),
+    skills: async () => [],
+    models: async () => ({ routes: [], checkedAt: now }),
+  } as unknown as HarnessClient;
+
+  const app = render(
+    React.createElement(App, {
+      client,
+      initial: snapshot,
+      initialWorkspace: "/test",
+      initialModels: { routes: [], checkedAt: now },
+      initialSkills: [],
+    }),
+    { stdout: stdout as unknown as NodeJS.WriteStream, stdin: stdin as unknown as NodeJS.ReadStream, debug: true, patchConsole: false, exitOnCtrlC: false },
+  );
+  const press = async (key: string, wait = 60) => { stdin.write(key); await delay(wait); };
+
+  let exited = false;
+  void app.waitUntilExit().then(() => { exited = true; });
+
+  try {
+    await delay(120);
+    // Long input wraps cleanly across multiple visible lines inside the composer box
+    const longPrompt = "START_MARKER " + "wrapping text cleanly across multiple rows ".repeat(3) + "END_MARKER";
+    await press(longPrompt, 100);
+    assert.match(frame, /START_MARKER/);
+    assert.match(frame, /END_MARKER/, "wrapped tail of long prompt remains visible inside composer");
+
+    // Single Ctrl+C asks for confirmation instead of exiting immediately
+    await press("\u0003");
+    assert.equal(exited, false, "single Ctrl+C must not exit immediately");
+    assert.match(frame, /Exit Saddlepoint\?/);
+
+    // Pressing n cancels exit, preserves draft, and does not swallow the next typed character
+    await press("n");
+    assert.doesNotMatch(frame, /Exit Saddlepoint\?/);
+    assert.match(frame, /END_MARKER/);
+    await press("!");
+    assert.match(frame, /END_MARKER!/);
+
+    // Double Ctrl+C exits immediately
+    await press("\u0003");
+    assert.match(frame, /Exit Saddlepoint\?/);
+    assert.equal(exited, false);
+    await press("\u0003", 120);
+    assert.equal(exited, true, "double Ctrl+C exits immediately");
+  } finally {
+    app.unmount();
+    app.cleanup();
+    stdin.destroy();
+    stdout.destroy();
+  }
+});

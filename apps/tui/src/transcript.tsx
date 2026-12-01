@@ -7,8 +7,8 @@ import { buildTranscriptBlocks, clean, type TranscriptBlock } from "./navigation
 
 function renderLines(text: string, width: number, markdown: boolean): string[] {
   const safeWidth = Math.max(8, width - 2);
-  const formatted = markdown ? renderMarkdown(text, safeWidth) : clean(text);
-  return wrapAnsi(formatted, safeWidth, { hard: true, trim: false }).split("\n");
+  if (markdown) return renderMarkdown(text, safeWidth).split("\n");
+  return wrapAnsi(clean(text), safeWidth, { hard: true, trim: true }).split("\n");
 }
 
 export function estimateBlockLines(block: TranscriptBlock, width: number, expanded: boolean): number {
@@ -30,9 +30,9 @@ function PrefixedBlock({ marker, markerColor, text, width, markdown = false, col
 }) {
   const lines = renderLines(text, width, markdown);
   return (
-    <Box flexDirection="column">
+    <Box flexDirection="column" width={width}>
       {lines.map((line, index) => (
-        <Text key={index} color={color} dimColor={dim}>
+        <Text key={index} color={color} dimColor={dim} wrap="truncate-end">
           <Text color={markerColor ?? color ?? "cyan"}>{index === 0 ? marker.padEnd(2) : "  "}</Text>
           {line || " "}
         </Text>

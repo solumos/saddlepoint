@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Box, Static, Text, useInput, useStdout } from "ink";
+import { Box, Static, Text, useApp, useInput, useStdout } from "ink";
+import stringWidth from "string-width";
 import { agentConversation, agentHierarchy, type HarnessClient } from "@saddlepoint/client";
 import type { Agent, HarnessEvent, ModelRouteCatalog, SkillSummary, Snapshot } from "@saddlepoint/protocol";
 import { ActiveAgentsBar, TurnActivity } from "./activity-view.js";
@@ -29,6 +30,7 @@ export function App({ client, initial, initialWorkspace, initialModels, initialS
   initialSessionId?: string;
   initialRoute?: string;
 }) {
+  const { exit } = useApp();
   const { stdout } = useStdout();
   const [size, setSize] = useState({ columns: stdout.columns ?? 80, rows: stdout.rows ?? 24 });
   useEffect(() => {
@@ -58,6 +60,7 @@ export function App({ client, initial, initialWorkspace, initialModels, initialS
   const [resumeActiveOnly, setResumeActiveOnly] = useState(false);
   const [decisions, setDecisions] = useState<false | "manual" | "automatic">(false);
   const [output, setOutput] = useState<string>();
+  const [confirmExit, setConfirmExit] = useState(false);
   const [expandedByThread, setExpandedByThread] = useState<Record<string, boolean>>({});
   const [staticEpoch, setStaticEpoch] = useState(0);
 
@@ -183,10 +186,20 @@ export function App({ client, initial, initialWorkspace, initialModels, initialS
     setNotice("");
   }, [openThread, toggleExpand, sessionId, nextBefore, loading, overlay, selected, root]);
 
-  const modalActive = Boolean(decisions || output !== undefined || overlay);
+  const modalActive = Boolean(confirmExit || decisions || output !== undefined || overlay);
 
-  // Global keys when no modal/overlay/palette is open: Ctrl+O expands steps, Esc returns from subagent to Root.
+  // Global Ctrl+C: first press asks to confirm exit, second Ctrl+C (or y/Enter) exits immediately; Esc/n cancels.
   useInput((input, key) => {
+    if (key.ctrl && input === "c") {
+      if (confirmExit) { exit(); return; }
+      setConfirmExit(true);
+      return;
+    }
+    if (confirmExit) {
+      if (key.return || input.toLowerCase() === "y") { exit(); return; }
+      if (key.escape || input.toLowerCase() === "n") { setConfirmExit(false); return; }
+      return;
+    }
     if (modalActive || menuOpen) return;
     if (key.ctrl && input === "o") { toggleExpand(); return; }
     if (key.escape && selected && root && selected.logicalId !== root.logicalId && sessionId) {
@@ -267,7 +280,7 @@ export function App({ client, initial, initialWorkspace, initialModels, initialS
           {(item) => {
             if (item.kind === "header") {
               const label = `── ${item.title} · ${item.breadcrumb} `;
-              const rule = "─".repeat(Math.max(2, width - label.length));
+              const rule = "─".repeat(Math.max(2, width - stringWidth(label)));
               return (
                 <Box key={item.id} flexDirection="column" width={width} marginBottom={1}>
                   <Text color="gray" wrap="truncate-end">
@@ -341,11 +354,19 @@ export function App({ client, initial, initialWorkspace, initialModels, initialS
         )}
 
         {/* Inline cards & lightweight overlays */}
-        {output !== undefined && !decisions && (
+        {confirmExit && (
+          <Box flexDirection="column" borderStyle="round" borderColor="yellow" paddingX={1} width="100%">
+            <Text bold color="yellow">Exit Saddlepoint?</Text>
+            <Text wrap="wrap">Press <Text bold color="cyan">Ctrl+C</Text> again (or <Text bold>y</Text> / <Text bold>Enter</Text>) to exit · <Text bold>Esc</Text> or <Text bold>n</Text> to stay</Text>
+            <Text dimColor wrap="wrap">The background daemon and any running tasks will keep running.</Text>
+          </Box>
+        )}
+
+        {!confirmExit && output !== undefined && !decisions && (
           <CommandOutput text={output} close={() => setOutput(undefined)} height={dialogHeight} />
         )}
 
-        {decisions && (
+        {!confirmExit && decisions && (
           <Decisions
             key="decisions"
             approvals={allPending}
@@ -369,7 +390,7 @@ export function App({ client, initial, initialWorkspace, initialModels, initialS
           />
         )}
 
-        {!decisions && output === undefined && overlay === "resume" && (
+        {!confirmExit && !decisions && output === undefined && overlay === "resume" && (
           <ResumeOverlay
             sessions={snapshot.sessions}
             agents={snapshot.agents}
@@ -384,7 +405,7 @@ export function App({ client, initial, initialWorkspace, initialModels, initialS
           />
         )}
 
-        {!decisions && output === undefined && overlay === "agents" && session && (
+        {!confirmExit && !decisions && output === undefined && overlay === "agents" && session && (
           <AgentsOverlay
             sessionTitle={session.title}
             hierarchy={hierarchy}
@@ -397,7 +418,7 @@ export function App({ client, initial, initialWorkspace, initialModels, initialS
           />
         )}
 
-        {!decisions && output === undefined && overlay === "help" && (
+        {!confirmExit && !decisions && output === undefined && overlay === "help" && (
           <HelpOverlay onClose={() => setOverlay(null)} />
         )}
 

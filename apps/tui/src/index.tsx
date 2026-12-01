@@ -42,7 +42,7 @@ try {
         initialSessionId={resumed?.id}
         initialRoute={initialRoute}
       />,
-      { stdout: synchronizedOutput(process.stdout) },
+      { stdout: synchronizedOutput(process.stdout), exitOnCtrlC: false },
     );
   }
 } catch (error) {

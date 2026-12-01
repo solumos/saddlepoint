@@ -515,21 +515,23 @@ export function Composer({ client, snapshot, selectedSession, selectedAgent, ini
         </Box>
       )}
       {(submitting || message) && (
-        <Text wrap="truncate-end" color={message.includes("Error") || message.includes("failed") ? "red" : "gray"}>
+        <Text wrap="wrap" color={message.includes("Error") || message.includes("failed") ? "red" : "gray"}>
           {submitting ? "Sending…" : message}
         </Text>
       )}
-      <Box borderStyle="round" borderColor={badge.color === "yellow" ? "yellow" : active ? "gray" : "blackBright"} paddingX={1} height={3} width="100%" overflow="hidden">
-        <Text color="magenta">{secretName ? "• " : "› "}</Text>
-        <TextInput
-          key={inputRevision}
-          focus={active && !interactiveInput && !submitting}
-          value={input}
-          placeholder={secretName ? `Paste the value for ${secretName} · Enter saves · empty cancels` : selectedAgent ? `Message ${selectedAgent.role}…` : "Ask anything, or /resume a session…"}
-          mask={secretName ? "•" : undefined}
-          onChange={changeInput}
-          onSubmit={(value) => void submit(value)}
-        />
+      <Box borderStyle="round" borderColor={badge.color === "yellow" ? "yellow" : active ? "gray" : "blackBright"} paddingX={1} minHeight={3} width="100%">
+        <Box flexShrink={0}><Text color="magenta">{secretName ? "• " : "› "}</Text></Box>
+        <Box flexGrow={1} flexShrink={1}>
+          <TextInput
+            key={inputRevision}
+            focus={active && !interactiveInput && !submitting}
+            value={input}
+            placeholder={secretName ? `Paste the value for ${secretName} · Enter saves · empty cancels` : selectedAgent ? `Message ${selectedAgent.role}…` : "Ask anything, or /resume a session…"}
+            mask={secretName ? "•" : undefined}
+            onChange={changeInput}
+            onSubmit={(value) => void submit(value)}
+          />
+        </Box>
       </Box>
       <Box justifyContent="space-between" width="100%" gap={2}>
         <Box flexShrink={1}>

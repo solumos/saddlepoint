@@ -74,7 +74,7 @@ export function TurnActivity({ session, agents, activities, connection, submitti
       {!disconnected && expanded && visibleSteps.length > 0 && (
         <Box flexDirection="column">
           {visibleSteps.map((step) => (
-            <Text key={step.id} color={step.status === "failed" ? "red" : step.status === "running" ? "cyan" : "gray"} wrap="truncate-end">
+            <Text key={step.id} color={step.status === "failed" ? "red" : step.status === "running" ? "cyan" : "gray"} wrap="wrap">
               {"  "}{step.status === "running" ? spinner : step.status === "failed" ? "✗" : "✓"} {clean(step.title)}{step.detail ? ` · ${clean(step.detail)}` : ""}
             </Text>
           ))}
@@ -83,7 +83,7 @@ export function TurnActivity({ session, agents, activities, connection, submitti
       {!disconnected && expanded && taskList.length > 0 && (
         <Box flexDirection="column">
           {taskList.map((item) => (
-            <Text key={item.id} color={item.status === "in_progress" ? "cyan" : item.status === "completed" ? "green" : "gray"} wrap="truncate-end">
+            <Text key={item.id} color={item.status === "in_progress" ? "cyan" : item.status === "completed" ? "green" : "gray"} wrap="wrap">
               {"  "}{item.status === "completed" ? "✓" : item.status === "in_progress" ? "▸" : item.status === "skipped" ? "–" : "○"} {clean(item.step)}
             </Text>
           ))}
