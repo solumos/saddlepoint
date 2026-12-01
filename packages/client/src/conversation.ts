@@ -43,7 +43,9 @@ export function agentConversation(session: Session, agent: Agent, agents: Agent[
       const sameMessage = previous?.role === "assistant"
         && previous.id === turn.streamEntry
         && previous.phase === phase
-        && (messageId ? previous.messageId === messageId : !previous.messageId && !legacyGap);
+        && (messageId
+          ? (previous.messageId === messageId || (phase === undefined && !previous.text.endsWith("\n\n") && !delta.startsWith("\n\n")))
+          : !previous.messageId && !legacyGap);
       if (sameMessage) {
         previous.text += delta;
         previous.createdAt = event.createdAt;

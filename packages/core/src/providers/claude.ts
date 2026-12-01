@@ -166,11 +166,30 @@ function finalError(result: SDKResultMessage): Error {
   return new Error(result.errors.join("\n") || `Claude query ended with ${result.subtype}`);
 }
 
-function textDelta(message: SDKMessage): { text: string; messageId: string } | undefined {
-  if (message.type !== "stream_event") return undefined;
-  const event = message.event;
-  if (event.type !== "content_block_delta" || event.delta.type !== "text_delta") return undefined;
-  return { text: event.delta.text, messageId: message.uuid };
+export class ClaudeStreamTracker {
+  private messageId?: string;
+
+  consume(message: SDKMessage): { text: string; messageId: string } | undefined {
+    if (message.type === "assistant" || message.type === "result") {
+      this.messageId = undefined;
+      return undefined;
+    }
+    if (message.type !== "stream_event") return undefined;
+    const event = message.event;
+    if (event.type === "message_start") {
+      const id = (event as { message?: { id?: unknown } }).message?.id;
+      this.messageId = typeof id === "string" && id ? id : message.uuid;
+      return undefined;
+    }
+    if (event.type === "message_stop") {
+      this.messageId = undefined;
+      return undefined;
+    }
+    if (event.type !== "content_block_delta" || event.delta.type !== "text_delta") return undefined;
+    const base = this.messageId ?? (this.messageId = message.uuid);
+    const index = typeof event.index === "number" ? event.index : 0;
+    return { text: event.delta.text, messageId: `${base}:${index}` };
+  }
 }
 
 class ClaudeSession {
@@ -231,13 +250,14 @@ class ClaudeSession {
       },
     });
     this.active = runtime;
+    const streamTracker = new ClaudeStreamTracker();
     try {
       for await (const message of runtime) {
         if (message.session_id) {
           this.sessionId = message.session_id;
           this.checkpoint("running");
         }
-        const delta = textDelta(message);
+        const delta = streamTracker.consume(message);
         if (delta) this.request.onDelta(delta.text, { messageId: delta.messageId });
         if (message.type !== "result") continue;
         if (this.paused) {

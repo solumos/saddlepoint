@@ -45,3 +45,25 @@ test("shows only the selected agent's assignment and conversation across attempt
   ]);
   assert.deepEqual(agentConversation(session, agents[0], agents, events).map(({ text }) => text), ["Root request", "Root response"]);
 });
+
+test("coalesces legacy unphased streaming chunks that carry per-chunk uuids without merging across tool calls", () => {
+  const root = agent("r1", "root");
+  const session = { id: "session", rootAgentId: "r1", prompt: "Inspect project" };
+  let seq = 0;
+  const ev = (kind, payload) => ({ id: `e${++seq}`, sequence: seq, agentId: "r1", kind, payload, sessionId: session.id, createdAt: "2026-12-01T00:00:00Z" });
+  const events = [
+    ev("model.started", {}),
+    ev("agent.delta", { delta: "I", messageId: "uuid-1" }),
+    ev("agent.delta", { delta: "'ll expl", messageId: "uuid-2" }),
+    ev("agent.delta", { delta: "ore the repo.", messageId: "uuid-3" }),
+    ev("tool.started", { callId: "t1", name: "filesystem.list" }),
+    ev("tool.completed", { callId: "t1", name: "filesystem.list" }),
+    ev("agent.delta", { delta: "Now reading ", messageId: "uuid-4" }),
+    ev("agent.delta", { delta: "the docs.", messageId: "uuid-5" }),
+  ];
+  const entries = agentConversation(session, root, [root], events, { includeTools: true });
+  assert.deepEqual(
+    entries.filter((item) => item.role === "assistant").map((item) => item.text),
+    ["I'll explore the repo.", "Now reading the docs."],
+  );
+});
