@@ -2,7 +2,15 @@ import { composerCommandMatches, type ComposerContext } from "@saddlepoint/proto
 import type { AgentCommand, ApprovalMode, CapabilityMode, ImageAttachmentInput } from "@saddlepoint/protocol";
 import { SETTINGS_COMMANDS } from "./settings.js";
 
-export type ViewAction = { type: "back" } | { type: "find"; query: string } | { type: "active" } | { type: "expand" } | { type: "follow" };
+export type OverlayKind = "resume" | "agents" | "help";
+export type ViewAction =
+  | { type: "back" }
+  | { type: "find"; query: string }
+  | { type: "active" }
+  | { type: "expand" }
+  | { type: "follow" }
+  | { type: "history" }
+  | { type: "clear" };
 
 export interface TuiCommandSuggestion {
   id: string;
@@ -12,21 +20,27 @@ export interface TuiCommandSuggestion {
 }
 
 const OPERATIONAL_COMMANDS: readonly Omit<TuiCommandSuggestion, "shared">[] = [
-  { id: "tasks", description: "Browse tasks and start a new session.", group: "Tasks" },
-  { id: "root", description: "Open this task’s Root conversation.", group: "Agents" },
+  { id: "resume", description: "Resume a past session, or unpause a paused agent.", group: "Tasks" },
+  { id: "tasks", description: "Browse and search durable tasks.", group: "Tasks" },
+  { id: "agents", description: "Inspect running agents and switch conversations.", group: "Agents" },
+  { id: "root", description: "Return to this task’s Root conversation.", group: "Agents" },
+  { id: "clear", description: "Start a fresh conversation.", group: "Tasks" },
+  { id: "new", description: "Start a new task with the current draft overrides.", group: "Tasks" },
+  { id: "help", description: "Show keyboard shortcuts and common commands.", group: "System" },
+  { id: "expand", description: "Expand or collapse live actions and step details.", group: "Agents" },
+  { id: "history", description: "Load earlier messages in this conversation.", group: "Agents" },
   { id: "back", description: "Return to the previous view.", group: "Tasks" },
-  { id: "find", description: "Search tasks; no text clears the search.", group: "Tasks" },
-  { id: "active", description: "Toggle showing only active tasks.", group: "Tasks" },
-  { id: "expand", description: "Expand or fold progress and tool updates.", group: "Agents" },
-  { id: "follow", description: "Jump to and follow the latest output.", group: "Agents" },
+  { id: "find", description: "Search sessions in the resume picker.", group: "Tasks" },
+  { id: "active", description: "Filter sessions to active tasks.", group: "Tasks" },
+  { id: "follow", description: "Jump to the latest output.", group: "Agents" },
   { id: "decisions", description: "Review pending approvals and questions.", group: "Access" },
   { id: "output", description: "Read the full last command result.", group: "System" },
   { id: "settings", description: "Open model, access, workspace and capability settings.", group: "System" },
-  { id: "new", description: "Start a new task with the current draft overrides.", group: "Tasks" },
   { id: "sessions", description: "List durable tasks.", group: "Tasks" },
   { id: "session", description: "Select a task by id prefix.", group: "Tasks" },
   { id: "cwd", description: "Show or change the workspace.", group: "Tasks" },
   { id: "models", description: "Search the available model catalog.", group: "Discovery" },
+  { id: "route", description: "Inspect this agent’s model, thinking and routing decision.", group: "Agents" },
   { id: "providers", description: "Show provider authentication status.", group: "Discovery" },
   { id: "mcp", description: "Show MCP connection status.", group: "Discovery" },
   { id: "workflows", description: "List discovered workflows.", group: "Discovery" },
@@ -35,9 +49,7 @@ const OPERATIONAL_COMMANDS: readonly Omit<TuiCommandSuggestion, "shared">[] = [
   { id: "approve", description: "Approve a pending request.", group: "Agents" },
   { id: "deny", description: "Deny a pending request.", group: "Agents" },
   { id: "answer", description: "Answer a pending structured-input request.", group: "Agents" },
-  { id: "agents", description: "Navigate the agent hierarchy and open a conversation.", group: "Agents" },
   { id: "pause", description: "Pause the selected agent or an agent id.", group: "Agents" },
-  { id: "resume", description: "Resume the selected agent or an agent id.", group: "Agents" },
   { id: "cancel", description: "Cancel the selected agent or an agent id.", group: "Agents" },
   { id: "retry", description: "Retry the selected agent or an agent id.", group: "Agents" },
   { id: "message", description: "Send a message to the selected agent.", group: "Agents" },
@@ -52,6 +64,7 @@ const OPERATIONAL_COMMANDS: readonly Omit<TuiCommandSuggestion, "shared">[] = [
   { id: "eval-run", description: "Inspect an evaluation run.", group: "Evaluations" },
   { id: "login", description: "Connect ChatGPT, Claude or OpenRouter.", group: "Accounts" },
   { id: "delete-session", description: "Permanently delete a confirmed task.", group: "Tasks" },
+  { id: "exit", description: "Exit the terminal UI.", group: "System" },
   { id: "quit", description: "Exit the terminal UI.", group: "System" },
   ...SETTINGS_COMMANDS,
 ] as const;

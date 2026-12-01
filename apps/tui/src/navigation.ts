@@ -68,3 +68,50 @@ export function agentPath(agent: Agent | undefined, agents: Agent[]): Agent[] {
   }
   return path;
 }
+
+export type TranscriptBlock =
+  | { kind: "user"; id: string; text: string }
+  | { kind: "answer"; id: string; text: string }
+  | { kind: "steps"; id: string; entries: ConversationEntry[] }
+  | { kind: "system"; id: string; text: string; error: boolean };
+
+const isStepEntry = (entry: ConversationEntry) => entry.phase === "commentary" || entry.phase === "tool";
+
+/**
+ * Group durable conversation entries into semantic blocks for native scrollback
+ * rendering. Progress commentary and tool events cluster together so they can
+ * render either folded (one summary line) or expanded (each step inline).
+ */
+export function buildTranscriptBlocks(entries: ConversationEntry[]): TranscriptBlock[] {
+  const blocks: TranscriptBlock[] = [];
+  let steps: ConversationEntry[] = [];
+  const flushSteps = () => {
+    if (!steps.length) return;
+    blocks.push({ kind: "steps", id: `steps-${steps[0]!.id}-${steps.length}`, entries: steps });
+    steps = [];
+  };
+  for (const entry of entries) {
+    if (isStepEntry(entry)) { steps.push(entry); continue; }
+    flushSteps();
+    if (entry.role === "user") blocks.push({ kind: "user", id: entry.id, text: entry.text });
+    else if (entry.role === "system") blocks.push({ kind: "system", id: entry.id, text: entry.text, error: entry.phase === "error" || entry.text.startsWith("Agent failed") });
+    else blocks.push({ kind: "answer", id: entry.id, text: entry.text });
+  }
+  flushSteps();
+  return blocks;
+}
+
+/**
+ * Split entries into immutable committed blocks (for Ink <Static> native
+ * scrollback) and the active turn's live entries (rendered dynamically above
+ * the composer while the agent is still working/streaming).
+ */
+export function partitionConversation(entries: ConversationEntry[], busy: boolean): { committed: ConversationEntry[]; live: ConversationEntry[] } {
+  if (!busy || entries.length === 0) return { committed: entries, live: [] };
+  let lastUser = -1;
+  for (let index = entries.length - 1; index >= 0; index--) {
+    if (entries[index]!.role === "user") { lastUser = index; break; }
+  }
+  if (lastUser < 0) return { committed: [], live: entries };
+  return { committed: entries.slice(0, lastUser + 1), live: entries.slice(lastUser + 1) };
+}

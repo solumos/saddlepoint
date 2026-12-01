@@ -10,6 +10,7 @@ export type ConfigDocument = Record<string, any>;
 /** Settings commands mirroring Electron Settings (Accounts, Skills & tools, Advanced). */
 export const SETTINGS_COMMANDS = [
   { id: "accounts", description: "Show and connect Claude and OpenRouter accounts.", group: "Accounts" },
+  { id: "routing-models", description: "Enable providers, models and thinking levels for this routing profile.", group: "Accounts" },
   { id: "default-model", description: "Persist the default model for the routing profile.", group: "Accounts" },
   { id: "auto-routing", description: "Show or set automatic Jev routing (on|off).", group: "Accounts" },
   { id: "credential", description: "Store an API credential in macOS Keychain.", group: "Accounts" },
