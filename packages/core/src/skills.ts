@@ -73,8 +73,15 @@ interface SkillRoot {
   managed: boolean;
 }
 
+export interface SkillLibraryPolicy {
+  disabled?: string[];
+  disabledSources?: SkillSource[];
+  extraDirs?: string[];
+}
+
 export interface SkillRegistryOptions {
   homeDirectory?: string;
+  policy?: SkillLibraryPolicy;
 }
 
 export class SkillConflictError extends Error {
@@ -250,9 +257,24 @@ export class SkillRegistry {
   private errors: SkillIssue[] = [];
   private workspace?: string;
   private managedRoot?: string;
+  private policy: Required<SkillLibraryPolicy>;
   private operation: Promise<void> = Promise.resolve();
 
-  constructor(private readonly options: SkillRegistryOptions = {}) {}
+  constructor(private readonly options: SkillRegistryOptions = {}) {
+    this.policy = {
+      disabled: [...(options.policy?.disabled ?? [])],
+      disabledSources: [...(options.policy?.disabledSources ?? [])],
+      extraDirs: [...(options.policy?.extraDirs ?? [])],
+    };
+  }
+
+  configure(policy: SkillLibraryPolicy = {}): void {
+    this.policy = {
+      disabled: [...(policy.disabled ?? [])],
+      disabledSources: [...(policy.disabledSources ?? [])],
+      extraDirs: [...(policy.extraDirs ?? [])],
+    };
+  }
 
   async load(workspace: string): Promise<void> {
     await this.exclusive(() => this.loadNow(workspace));
@@ -436,6 +458,20 @@ export class SkillRegistry {
 
   private roots(workspace: string): SkillRoot[] {
     const home = path.resolve(this.options.homeDirectory ?? os.homedir());
+    const expandDir = (dir: string) => {
+      const trimmed = dir.trim();
+      if (trimmed === "~") return home;
+      if (trimmed.startsWith("~/")) return path.join(home, trimmed.slice(2));
+      return path.resolve(workspace, trimmed);
+    };
+    const extraRoots: SkillRoot[] = this.policy.extraDirs.map((dir) => ({
+      path: expandDir(dir),
+      source: "shared",
+      scope: "global",
+      editable: false,
+      precedence: 5,
+      managed: false,
+    }));
     return [
       { path: path.join(workspace, ".saddlepoint", "skills"), source: "workspace", scope: "workspace", editable: true, precedence: 0, managed: true },
       { path: path.join(workspace, "skills"), source: "workspace", scope: "workspace", editable: false, precedence: 1, managed: false },
@@ -443,6 +479,7 @@ export class SkillRegistry {
       { path: path.join(workspace, ".claude", "skills"), source: "claude", scope: "workspace", editable: false, precedence: 3, managed: false },
       { path: path.join(home, ".agents", "skills"), source: "shared", scope: "global", editable: false, precedence: 4, managed: false },
       { path: path.join(home, ".claude", "skills"), source: "claude", scope: "global", editable: false, precedence: 5, managed: false },
+      ...extraRoots,
       { path: fileURLToPath(new URL("../skills", import.meta.url)), source: "builtin", scope: "global", editable: false, precedence: 6, managed: false },
     ];
   }
@@ -454,6 +491,8 @@ export class SkillRegistry {
     this.selectedSkills.clear();
     this.allSkills = [];
     this.errors = [];
+    const disabledNames = new Set(this.policy.disabled);
+    const disabledSources = new Set(this.policy.disabledSources);
 
     for (const root of this.roots(canonicalWorkspace)) {
       if (!(await exists(root.path))) continue;
@@ -479,7 +518,8 @@ export class SkillRegistry {
         try {
           const content = await readFile(skillPath, "utf8");
           const parsed = parseSkill(content, skillPath);
-          const active = !this.selectedSkills.has(parsed.name);
+          const muted = disabledSources.has(root.source) || disabledNames.has(parsed.name);
+          const active = !muted && !this.selectedSkills.has(parsed.name);
           const slug = root.managed ? path.basename(path.dirname(skillPath)) : undefined;
           const loaded: LoadedSkill = {
             ...parsed,

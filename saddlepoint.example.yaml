@@ -66,6 +66,13 @@ routes:
     runtime: claude
     model: claude-sonnet-4-6
     capabilities: [text, vision, tools]
+  gemini-3-pro:
+    provider: google
+    runtime: api
+    model: gemini-3-pro-preview # Gemini's own model list supplies the full catalog
+    auth: google-api
+    reasoning: high
+    capabilities: [text, vision, tools, structured_output]
   openrouter-research:
     provider: openrouter
     runtime: api
@@ -81,7 +88,7 @@ profiles:
       coder: openai-coder
       researcher: openrouter-research
       reviewer: anthropic-reviewer
-    allowedRoutes: [chatgpt-subscription, astra-low, astra-medium, astra-high, astra-xhigh, astra-max, openai-coder, anthropic-reviewer, claude-subscription, openrouter-research]
+    allowedRoutes: [chatgpt-subscription, astra-low, astra-medium, astra-high, astra-xhigh, astra-max, openai-coder, anthropic-reviewer, claude-subscription, gemini-3-pro, openrouter-research]
     allowDiscoveredModels: true
     maxConcurrency: 8
     budget:

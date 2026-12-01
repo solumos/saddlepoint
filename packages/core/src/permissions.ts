@@ -18,13 +18,13 @@ export function defaultPermissions(profile: TaskProfile, workspace: string, mode
   };
   switch (profile) {
     case "plan":
-      return { ...common, tools: ["filesystem.read", "filesystem.list", "repository.search", "git.status", "git.diff", "web.search", "web.fetch"] };
+      return { ...common, tools: ["filesystem.read", "filesystem.list", "filesystem.glob", "repository.search", "git.status", "git.diff", "web.search", "web.fetch"] };
     case "research":
-      return { ...common, tools: ["filesystem.read", "filesystem.list", "repository.search", "web.search", "web.fetch", "browser.open", "mcp.*"], networkHosts: ["*"] };
+      return { ...common, tools: ["filesystem.read", "filesystem.list", "filesystem.glob", "repository.search", "web.search", "web.fetch", "browser.open", "mcp.*"], networkHosts: ["*"] };
     case "code":
       return { ...common, tools: ["filesystem.*", "repository.search", "shell.exec", "git.*", "web.search", "web.fetch", "mcp.*"], writePaths: [root], networkHosts: ["*"] };
     case "general":
-      return { ...common, tools: ["filesystem.read", "filesystem.list", "repository.search", "web.search", "web.fetch", "mcp.*"], networkHosts: ["*"] };
+      return { ...common, tools: ["filesystem.read", "filesystem.list", "filesystem.glob", "repository.search", "web.search", "web.fetch", "mcp.*"], networkHosts: ["*"] };
   }
 }
 

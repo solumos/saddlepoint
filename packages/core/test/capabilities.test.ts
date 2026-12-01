@@ -101,7 +101,7 @@ describe("capability catalog", () => {
     }));
     expect(catalog.skillIssues).toContainEqual(expect.objectContaining({ source: "workspace", scope: "workspace" }));
     expect(catalog.skills.filter((skill) => skill.source === "builtin").map((skill) => skill.name).sort()).toEqual([
-      "architect", "benchmark-checklist", "blast-radius", "create-formal-verification-skill", "create-verification-skill", "maintain-verification-skill", "ponytail", "socratic-tutor", "statechart", "why",
+      "architect", "arena", "benchmark-checklist", "blast-radius", "create-formal-verification-skill", "create-verification-skill", "how", "maintain-verification-skill", "ponytail", "poteto-mode", "review-rigor", "socratic-tutor", "statechart", "why",
     ]);
     expect(catalog.tools).toContainEqual(expect.objectContaining({
       name: "filesystem.read",

@@ -7,9 +7,9 @@ import type { AvailableModelRoute, ModelRouteCatalog, Session, SkillSummary } fr
 
 export type ConfigDocument = Record<string, any>;
 
-/** Settings commands mirroring Electron Settings (Accounts, Skills & tools, Advanced). */
+/** Settings commands grouped by Accounts, Skills & tools, and Advanced. */
 export const SETTINGS_COMMANDS = [
-  { id: "accounts", description: "Show and connect Claude and OpenRouter accounts.", group: "Accounts" },
+  { id: "accounts", description: "Show and connect Gemini, Claude and OpenRouter accounts.", group: "Accounts" },
   { id: "routing-models", description: "Enable providers, models and thinking levels for this routing profile.", group: "Accounts" },
   { id: "default-model", description: "Persist the default model for the routing profile.", group: "Accounts" },
   { id: "auto-routing", description: "Show or set automatic Jev routing (on|off).", group: "Accounts" },
@@ -24,6 +24,7 @@ export const SETTINGS_COMMANDS = [
 ] as const;
 
 export const ACCOUNT_CONNECTIONS = [
+  { id: "gemini", name: "Gemini", provider: "google", runtime: "api", description: "Google AI Studio API key", credential: "google-api" },
   { id: "claude", name: "Claude", provider: "anthropic", runtime: "claude", description: "Claude subscription" },
   { id: "openrouter", name: "OpenRouter", provider: "openrouter", runtime: "api", description: "API models" },
 ] as const;

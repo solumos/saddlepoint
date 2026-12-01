@@ -35,7 +35,9 @@ export function routingCandidates(catalog: AvailableModelRoute[], definitions: R
       .filter((value) => definition.provider !== "anthropic" || !["minimal", "ultra"].includes(value))
       .filter((value) => definition.runtime !== "claude" || value !== "none");
     // Missing effort metadata means provider default only; never guess supported levels.
-    const efforts: Array<ModelRoute["reasoning"]> = levels.length ? [...new Set(levels)] : [undefined];
+    const efforts: Array<ModelRoute["reasoning"]> = profile.automaticReasoning === false
+      ? [definition.reasoning]
+      : levels.length ? [...new Set(levels)] : [undefined];
     for (const reasoning of efforts) {
       const identity = JSON.stringify([definition.provider, definition.runtime, definition.auth, definition.baseUrl, definition.model, reasoning]);
       if (seen.has(identity)) continue;

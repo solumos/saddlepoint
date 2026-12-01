@@ -2,7 +2,7 @@ import { composerCommandMatches, type ComposerContext } from "@saddlepoint/proto
 import type { AgentCommand, ApprovalMode, CapabilityMode, ImageAttachmentInput } from "@saddlepoint/protocol";
 import { SETTINGS_COMMANDS } from "./settings.js";
 
-export type OverlayKind = "resume" | "agents" | "help";
+export type OverlayKind = "resume" | "agents" | "help" | "library";
 export type ViewAction =
   | { type: "back" }
   | { type: "find"; query: string }
@@ -27,6 +27,9 @@ const OPERATIONAL_COMMANDS: readonly Omit<TuiCommandSuggestion, "shared">[] = [
   { id: "root", description: "Return to this task’s Root conversation.", group: "Agents" },
   { id: "clear", description: "Start a fresh conversation.", group: "Tasks" },
   { id: "new", description: "Start a new task with the current draft overrides.", group: "Tasks" },
+  { id: "library", description: "Browse, filter, mute, duplicate, and read skills by source.", group: "Discovery" },
+  { id: "usage", description: "Inspect session and per-agent token and cost usage.", group: "Agents" },
+  { id: "diff", description: "Inspect workspace git status and diff.", group: "Tasks" },
   { id: "help", description: "Show keyboard shortcuts and common commands.", group: "System" },
   { id: "expand", description: "Expand or cycle action lists and step details.", group: "Agents" },
   { id: "collapse", description: "Collapse action lists to a compact summary.", group: "Agents" },

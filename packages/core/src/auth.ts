@@ -12,6 +12,8 @@ export async function resolveCredential(authName: string | undefined, provider: 
     authName ? environmentName(authName) : undefined,
     provider === "openai" ? "OPENAI_API_KEY" : undefined,
     provider === "anthropic" ? "ANTHROPIC_API_KEY" : undefined,
+    provider === "google" ? "GEMINI_API_KEY" : undefined,
+    provider === "google" ? "GOOGLE_API_KEY" : undefined,
     provider === "openrouter" ? "OPENROUTER_API_KEY" : undefined,
     provider === "typesafe" ? "TYPESAFE_API_KEY" : undefined,
   ].filter((name): name is string => Boolean(name));

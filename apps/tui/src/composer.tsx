@@ -3,11 +3,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Box, Text, useApp, useInput, useStdin } from "ink";
 import TextInput from "ink-text-input";
 import type { HarnessClient } from "@saddlepoint/client";
-import {
-  composerCommandFragment,
-  composerSkillMentionFragment,
-  replaceComposerSkillMention,
-} from "@saddlepoint/protocol";
+import { composerCommandFragment } from "@saddlepoint/protocol";
 import type { Agent, ModelRouteCatalog, Session, SkillSummary, Snapshot } from "@saddlepoint/protocol";
 import { executeComposerInput, type PickerKind } from "./command-router.js";
 import { suggestionWindow, tuiCommandMatches, type OverlayKind, type TuiCommandSuggestion, type ViewAction } from "./commands.js";
@@ -16,6 +12,12 @@ import { modelOptions, withModelOption, withModelPool, type ModelOption } from "
 import { ModelPicker } from "./model-picker.js";
 import { routeSummary } from "./routing.js";
 import { ACCOUNT_CONNECTIONS, type ConfigDocument } from "./settings.js";
+import { compactUsage } from "./usage.js";
+import { atMentionFragment, listWorkspaceFiles, replaceAtMention } from "./workspace-files.js";
+
+type MentionSuggestion =
+  | { kind: "skill"; id: string; label: string; description: string }
+  | { kind: "file"; id: string; label: string; description: string };
 
 interface PickerOption {
   id: string;
@@ -64,12 +66,22 @@ export function Composer({ client, snapshot, selectedSession, selectedAgent, ini
   const [draft, setDraftState] = useState<ComposerDraft>(() => createInitialDraft(initialRoute));
   const [modelCatalog, setModelCatalog] = useState(initialModels);
   const [skillCatalog, setSkillCatalog] = useState(initialSkills);
+  const [workspaceFiles, setWorkspaceFiles] = useState<string[]>([]);
   const [picker, setPicker] = useState<PickerState>();
   const [modelPicker, setModelPicker] = useState<{ kind: "model" | "default-model" | "routing-models"; options: ModelOption[]; profileName: string; message: string; initialQuery?: string }>();
   const [secretName, setSecretName] = useState<string>();
   const [paletteIndex, setPaletteIndex] = useState(0);
   const [mentionIndex, setMentionIndex] = useState(0);
   const lastCtrlD = useRef(0);
+  const promptHistory = useRef<string[]>([]);
+  const historyCursor = useRef<number>(-1);
+  const historyDraft = useRef<string>("");
+
+  useEffect(() => {
+    let cancelled = false;
+    void listWorkspaceFiles(sessionWorkspace).then((files) => { if (!cancelled) setWorkspaceFiles(files); });
+    return () => { cancelled = true; };
+  }, [sessionWorkspace]);
 
   // Ctrl+O toggles progress and Ctrl+D exits (x2); swallow them before ink-text-input can insert characters.
   const { stdin } = useStdin();
@@ -88,9 +100,11 @@ export function Composer({ client, snapshot, selectedSession, selectedAgent, ini
   const resetDraft = () => { setDraftState(createInitialDraft()); setPicker(undefined); };
   const changeInput = (value: string) => {
     if (swallowNextChange.current) { swallowNextChange.current = false; setInputRevision((current) => current + 1); return; }
+    historyCursor.current = -1;
     setInput(value);
   };
   const updateInteractiveInput = (update: React.SetStateAction<string>) => {
+    historyCursor.current = -1;
     setInput(update);
     setInputRevision((current) => current + 1);
   };
@@ -100,10 +114,22 @@ export function Composer({ client, snapshot, selectedSession, selectedAgent, ini
   const paletteCommands = commandFragment
     ? tuiCommandMatches(commandFragment.query, composerContext).filter((item) => !selectedAgent?.parentId || !item.shared || ["model", "attach", "reset"].includes(item.id))
     : [];
-  const mentionFragment = commandFragment || selectedAgent?.parentId ? null : composerSkillMentionFragment(input);
-  const mentionSuggestions = mentionFragment ? skillCatalog
-    .filter((skill) => skill.active && (!mentionFragment.query || `${skill.name} ${skill.description ?? ""}`.toLowerCase().includes(mentionFragment.query)))
-    .slice(0, 8) : [];
+  const mentionFragment = commandFragment ? null : atMentionFragment(input);
+  const mentionQuery = mentionFragment?.query.toLowerCase() ?? "";
+  const mentionSuggestions: MentionSuggestion[] = mentionFragment
+    ? [
+      ...(!selectedAgent?.parentId
+        ? skillCatalog
+          .filter((skill) => skill.active && (!mentionQuery || `${skill.name} ${skill.description ?? ""}`.toLowerCase().includes(mentionQuery)))
+          .slice(0, 5)
+          .map((skill): MentionSuggestion => ({ kind: "skill", id: skill.name, label: skill.name, description: `${skill.source} skill · ${skill.description ?? ""}`.replace(/ · $/, "") }))
+        : []),
+      ...workspaceFiles
+        .filter((file) => !mentionQuery || file.toLowerCase().includes(mentionQuery))
+        .slice(0, 6)
+        .map((file): MentionSuggestion => ({ kind: "file", id: file, label: file, description: "workspace file" })),
+    ].slice(0, 8)
+    : [];
   const pickerOptions = picker ? picker.options.filter((option) => {
     const needle = picker.query.trim().toLowerCase();
     return !needle || `${option.label} ${option.id} ${option.description}`.toLowerCase().includes(needle);
@@ -169,6 +195,7 @@ export function Composer({ client, snapshot, selectedSession, selectedAgent, ini
         });
       } else if (kind === "settings") {
         const descriptions: Record<string, string> = {
+          library: "Browse, mute/unmute sources, read & duplicate skills",
           "routing-models": "Enable providers, models and thinking levels", accounts: "Connect Gemini, Claude or OpenRouter", "default-model": "Persist the default model", "auto-routing": "Automatic Jev routing on/off",
           credential: "Store an API credential in Keychain", skill: "Create, edit, duplicate, or delete skills", try: "Try a tool", "mcp-add": "Add an MCP server",
           mcp: "MCP connection status", "local-tool": "Scaffold a local MCP tool", config: "Edit the full configuration in $EDITOR",
@@ -231,6 +258,12 @@ export function Composer({ client, snapshot, selectedSession, selectedAgent, ini
       return;
     }
     if (!active || submitting || !value.trim()) return;
+    const trimmed = value.trim();
+    if (promptHistory.current.at(-1) !== trimmed) {
+      promptHistory.current = [...promptHistory.current.slice(-99), trimmed];
+    }
+    historyCursor.current = -1;
+    historyDraft.current = "";
     setSubmitting(true);
     setInput("");
     setMessage("");
@@ -292,6 +325,7 @@ export function Composer({ client, snapshot, selectedSession, selectedAgent, ini
         setMessage("Add optional JSON arguments, then press Enter");
       } else if (picker.kind === "settings") {
         setPicker(undefined);
+        if (option.id === "library") { onOverlay("library"); return; }
         if (["model", "skills", "tools", "routing", "workstyle", "accounts", "default-model", "routing-models"].includes(option.id)) { void openPicker(option.id as PickerKind); return; }
         if (["auto-routing", "mcp", "config"].includes(option.id)) { void submit(`/${option.id}`); return; }
         updateInteractiveInput(`/${option.id} `);
@@ -314,6 +348,7 @@ export function Composer({ client, snapshot, selectedSession, selectedAgent, ini
       return;
     }
     if (command === "agents") { onOverlay("agents"); return; }
+    if (command === "library") { onOverlay("library"); return; }
     if (command === "help") { onOverlay("help"); return; }
     if (command === "decisions") { onOverlay("decisions"); return; }
     if (command === "root") {
@@ -327,7 +362,7 @@ export function Composer({ client, snapshot, selectedSession, selectedAgent, ini
       onAction({ type: command as "back" | "active" | "expand" | "collapse" | "follow" | "history" });
       return;
     }
-    if (["route", "providers", "mcp", "workflows", "evals", "eval-runs", "auto-routing", "config", "exit", "quit"].includes(command)) {
+    if (["route", "usage", "diff", "providers", "mcp", "workflows", "evals", "eval-runs", "auto-routing", "config", "exit", "quit"].includes(command)) {
       void submit(`/${command}`);
       return;
     }
@@ -369,19 +404,46 @@ export function Composer({ client, snapshot, selectedSession, selectedAgent, ini
     setMessage(`Complete /${command} and press Enter`);
   };
 
-  const insertSkillMention = () => {
-    const skill = mentionSuggestions[mentionIndex] ?? mentionSuggestions[0];
-    if (!mentionFragment || !skill) return;
-    const replacement = replaceComposerSkillMention(input, mentionFragment, skill.name);
-    updateInteractiveInput(replacement.text);
-    if (!draft.sessionSkills.includes(skill.name)) setDraft({ sessionSkills: [...draft.sessionSkills, skill.name] });
-    setMessage(`Attached @${skill.name} to the next submission`);
+  const insertMention = () => {
+    const item = mentionSuggestions[mentionIndex] ?? mentionSuggestions[0];
+    if (!mentionFragment || !item) return;
+    updateInteractiveInput(replaceAtMention(input, mentionFragment, item.label));
+    if (item.kind === "skill") {
+      if (!draft.sessionSkills.includes(item.id)) setDraft({ sessionSkills: [...draft.sessionSkills, item.id] });
+      setMessage(`Attached @${item.label} skill to the next submission`);
+    } else {
+      setMessage(`Referenced @${item.label}`);
+    }
   };
 
   const interactiveInput = Boolean(modelPicker || picker || (commandFragment && paletteCommands.length > 0) || mentionSuggestions.length > 0);
 
-  // Composer shortcuts when not inside a picker/palette: Shift+Tab cycles approval mode, Ctrl+D x2 exits.
+  // Composer shortcuts when not inside a picker/palette: Up/Down history, Shift+Tab approval mode, Ctrl+D x2 exit.
   useInput((character, key) => {
+    if ((key.upArrow || key.downArrow) && !secretName) {
+      const list = promptHistory.current;
+      if (!list.length) return;
+      if (key.upArrow) {
+        if (historyCursor.current === -1) {
+          historyDraft.current = input;
+          historyCursor.current = list.length - 1;
+        } else if (historyCursor.current > 0) {
+          historyCursor.current -= 1;
+        }
+        setInput(list[historyCursor.current] ?? "");
+        setInputRevision((current) => current + 1);
+      } else if (historyCursor.current >= 0) {
+        if (historyCursor.current < list.length - 1) {
+          historyCursor.current += 1;
+          setInput(list[historyCursor.current] ?? "");
+        } else {
+          historyCursor.current = -1;
+          setInput(historyDraft.current);
+        }
+        setInputRevision((current) => current + 1);
+      }
+      return;
+    }
     if (key.tab && key.shift && !secretName) {
       if (selectedAgent?.parentId) {
         setMessage("Approval mode is configured on Root; subagents retain inherited authority.");
@@ -441,7 +503,7 @@ export function Composer({ client, snapshot, selectedSession, selectedAgent, ini
         setMentionIndex((current) => (current + (key.downArrow ? 1 : -1) + mentionSuggestions.length) % mentionSuggestions.length);
         return;
       }
-      if (key.return || key.tab) { insertSkillMention(); return; }
+      if (key.return || key.tab) { insertMention(); return; }
       if (key.escape) { updateInteractiveInput((current) => `${current.slice(0, mentionFragment.start)}${current.slice(mentionFragment.end)}`); return; }
       if (key.backspace || key.delete) { updateInteractiveInput((current) => current.slice(0, -1)); return; }
       if (!key.ctrl && !key.meta && printable) updateInteractiveInput((current) => `${current}${printable}`);
@@ -505,10 +567,10 @@ export function Composer({ client, snapshot, selectedSession, selectedAgent, ini
       )}
       {!picker && !commandFragment && mentionSuggestions.length > 0 && (
         <Box flexDirection="column" borderStyle="round" borderColor="cyan" paddingX={1}>
-          <Text wrap="truncate-end" bold color="cyan">SKILLS</Text>
-          {mentionSuggestions.slice(0, menuSize).map((skill, index) => (
-            <Text wrap="truncate-end" key={skill.path} color={index === mentionIndex ? "cyan" : undefined}>
-              {index === mentionIndex ? "›" : " "} @{skill.name} <Text dimColor>· {compactText(skill.description ?? `${skill.source} skill`)}</Text>
+          <Text wrap="truncate-end" bold color="cyan">MENTIONS <Text dimColor>@skill · @file</Text></Text>
+          {mentionSuggestions.slice(0, menuSize).map((item, index) => (
+            <Text wrap="truncate-end" key={`${item.kind}-${item.id}`} color={index === mentionIndex ? "cyan" : undefined}>
+              {index === mentionIndex ? "›" : " "} @{item.label} <Text dimColor>· {compactText(item.description)}</Text>
             </Text>
           ))}
           <Text wrap="truncate-end" dimColor>↑↓ navigate · Enter/Tab insert · Esc close</Text>
@@ -537,7 +599,7 @@ export function Composer({ client, snapshot, selectedSession, selectedAgent, ini
         <Box flexShrink={1}>
           <Text dimColor wrap="truncate-end">
             {target} · {dirLabel} · {selectedAgent
-              ? `${routeSummary(selectedAgent)} · /route${draft.rootRoute || draft.automaticRoute ? ` · Next: ${draft.rootRoute || "Auto"}` : ""}`
+              ? `${routeSummary(selectedAgent)} · /route${compactUsage(selectedAgent.usage) ? ` · ${compactUsage(selectedAgent.usage)}` : ""}${draft.rootRoute || draft.automaticRoute ? ` · Next: ${draft.rootRoute || "Auto"}` : ""}`
               : draft.rootRoute || draft.automaticRoute ? `Next: ${draft.rootRoute || "Auto"}` : "Default routing"}
             {draft.pendingImages.length ? ` · ${draft.pendingImages.length} images` : ""}
           </Text>

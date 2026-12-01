@@ -4,7 +4,7 @@ export * from "./composer.js";
 
 export const PROTOCOL_VERSION = 9 as const;
 
-export const ProviderSchema = z.enum(["openai", "anthropic", "openrouter", "mock"]);
+export const ProviderSchema = z.enum(["openai", "anthropic", "google", "openrouter", "mock"]);
 export type Provider = z.infer<typeof ProviderSchema>;
 
 // Runtime identifiers remain readable after an adapter is removed. Configuration and dispatch validate support.
@@ -54,6 +54,8 @@ export const RoutingProfileSchema = z.object({
   allowedRoutes: z.array(z.string()).default([]),
   allowDiscoveredModels: z.boolean().default(true),
   automaticRouting: z.boolean().optional(),
+  /** False keeps automatic routing on the reasoning levels of the configured routes. */
+  automaticReasoning: z.boolean().optional(),
   fallbacks: z.record(z.string(), z.array(z.string())).default({}),
   maxConcurrency: z.number().int().positive().default(4),
   budget: BudgetSchema.default({}),

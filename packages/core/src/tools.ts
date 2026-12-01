@@ -12,6 +12,111 @@ import type { RuntimeToolDefinition } from "./providers/index.js";
 
 const execFileAsync = promisify(execFile);
 
+function globToRegExp(pattern: string): RegExp {
+  const normalized = pattern.replace(/\\/g, "/").replace(/^\.\//, "");
+  let source = "^";
+  for (let i = 0; i < normalized.length; i += 1) {
+    const ch = normalized[i]!;
+    if (ch === "*") {
+      if (normalized[i + 1] === "*") {
+        const after = normalized[i + 2];
+        if (after === "/") { source += "(?:.*/)?"; i += 2; }
+        else { source += ".*"; i += 1; }
+      } else {
+        source += "[^/]*";
+      }
+    } else if (ch === "?") {
+      source += "[^/]";
+    } else if (ch === "{") {
+      const end = normalized.indexOf("}", i + 1);
+      if (end > i + 1) {
+        const parts = normalized.slice(i + 1, end).split(",").map((part) => part.replace(/[.+^$|()[\]\\]/g, "\\$&"));
+        source += `(?:${parts.join("|")})`;
+        i = end;
+      } else {
+        source += "\\{";
+      }
+    } else if (/[.+^$|()[\]\\]/.test(ch)) {
+      source += `\\${ch}`;
+    } else {
+      source += ch;
+    }
+  }
+  source += "$";
+  return new RegExp(source);
+}
+
+async function walkFiles(
+  root: string,
+  base: string,
+  options: { maxFiles: number; skipNodeModules: boolean; signal: AbortSignal },
+  collected: Array<{ absolute: string; relative: string }> = [],
+): Promise<Array<{ absolute: string; relative: string }>> {
+  if (options.signal.aborted || collected.length >= options.maxFiles) return collected;
+  let entries;
+  try {
+    entries = (await readdir(root, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name));
+  } catch {
+    return collected;
+  }
+  for (const entry of entries) {
+    if (options.signal.aborted || collected.length >= options.maxFiles) break;
+    if (entry.name === ".git" || (options.skipNodeModules && entry.name === "node_modules")) continue;
+    const absolute = path.join(root, entry.name);
+    if (entry.isSymbolicLink()) continue;
+    if (entry.isDirectory()) {
+      await walkFiles(absolute, base, options, collected);
+    } else if (entry.isFile()) {
+      collected.push({ absolute, relative: path.relative(base, absolute).split(path.sep).join("/") });
+    }
+  }
+  return collected;
+}
+
+async function fallbackSearch(
+  target: string,
+  canonicalWorkspace: string,
+  query: string,
+  options: { glob?: string; literal: boolean; limit: number; signal: AbortSignal },
+): Promise<Array<{ path: string; line: number; column: number; text: string }>> {
+  const details = await stat(target);
+  const files = details.isFile()
+    ? [{ absolute: target, relative: path.relative(canonicalWorkspace, target).split(path.sep).join("/") }]
+    : await walkFiles(target, canonicalWorkspace, { maxFiles: 4000, skipNodeModules: true, signal: options.signal });
+  const globRegex = options.glob ? globToRegExp(options.glob.includes("/") ? options.glob : `**/${options.glob}`) : undefined;
+  const matcher = options.literal ? undefined : new RegExp(query);
+  const matches: Array<{ path: string; line: number; column: number; text: string }> = [];
+  for (const file of files) {
+    if (options.signal.aborted || matches.length >= options.limit) break;
+    if (globRegex && !globRegex.test(file.relative)) continue;
+    let fileStat;
+    try { fileStat = await stat(file.absolute); } catch { continue; }
+    if (fileStat.size > 10_000_000) continue;
+    let raw: Buffer;
+    try { raw = await readFile(file.absolute); } catch { continue; }
+    if (raw.subarray(0, 8192).includes(0)) continue;
+    const lines = raw.toString("utf8").split("\n");
+    for (let idx = 0; idx < lines.length && matches.length < options.limit; idx += 1) {
+      const lineText = lines[idx]!;
+      let col = -1;
+      if (options.literal) col = lineText.indexOf(query);
+      else {
+        const hit = matcher!.exec(lineText);
+        if (hit) col = hit.index;
+      }
+      if (col >= 0) {
+        matches.push({
+          path: file.relative && !file.relative.startsWith("..") && !path.isAbsolute(file.relative) ? file.relative : file.absolute,
+          line: idx + 1,
+          column: col + 1,
+          text: lineText.slice(0, 2_000),
+        });
+      }
+    }
+  }
+  return matches;
+}
+
 function seatbeltLiteral(value: string): string {
   if (value.includes("\0") || value.includes("\n") || value.includes("\r")) throw new Error("Sandbox path contains an unsupported character");
   return `"${value.replace(/\\/g, "\\\\").replace(/"/g, "\\\"")}"`;
@@ -333,7 +438,39 @@ export class ToolRegistry {
       },
     });
     this.register({
-      definition: { name: "repository.search", description: "Search permitted repository text with ripgrep and return bounded structured matches", inputSchema: objectSchema({
+      definition: { name: "filesystem.glob", description: "Find files matching a glob pattern within a permitted directory (e.g. '**/*.ts', 'src/**/*.test.*')", inputSchema: objectSchema({
+        pattern: { type: "string", minLength: 1 },
+        path: { type: "string" },
+        limit: { type: "integer", minimum: 1, maximum: 500 },
+      }, ["pattern"]) },
+      mutating: false,
+      idempotent: true,
+      externalSideEffect: false,
+      destructive: false,
+      risk: "read",
+      execute: async (input, context) => {
+        const target = await readableTarget(context.permission, pathInput(input, context.workspace));
+        const canonicalWorkspace = await canonicalRoot(context.workspace);
+        const limit = Math.min(500, Math.max(1, Math.floor(Number(input.limit) || 200)));
+        const pattern = String(input.pattern).trim();
+        const regex = globToRegExp(pattern.includes("/") ? pattern : `**/${pattern}`);
+        const allFiles = await walkFiles(target, target, {
+          maxFiles: 8000,
+          skipNodeModules: !pattern.includes("node_modules"),
+          signal: context.signal,
+        });
+        const matched: string[] = [];
+        for (const file of allFiles) {
+          if (!regex.test(file.relative)) continue;
+          const relWorkspace = path.relative(canonicalWorkspace, file.absolute).split(path.sep).join("/");
+          matched.push(relWorkspace && !relWorkspace.startsWith("..") && !path.isAbsolute(relWorkspace) ? relWorkspace : file.absolute);
+          if (matched.length >= limit) break;
+        }
+        return { path: target, pattern, files: matched, truncated: matched.length >= limit, limit };
+      },
+    });
+    this.register({
+      definition: { name: "repository.search", description: "Search permitted repository text with ripgrep (or built-in fallback) and return bounded structured matches", inputSchema: objectSchema({
         query: { type: "string", minLength: 1 },
         path: { type: "string" },
         glob: { type: "string" },
@@ -364,6 +501,15 @@ export class ToolRegistry {
           }));
         } catch (error) {
           const failure = error as Error & { code?: number | string; stdout?: string };
+          if (failure.code === "ENOENT") {
+            const matches = await fallbackSearch(target, canonicalWorkspace, String(input.query), {
+              glob: typeof input.glob === "string" && input.glob.trim() ? input.glob.trim() : undefined,
+              literal: input.literal !== false,
+              limit,
+              signal: context.signal,
+            });
+            return { query: input.query, path: target, matches, truncated: matches.length === limit, limit };
+          }
           if (failure.code !== 1 && failure.code !== "1") throw error;
           stdout = failure.stdout ?? "";
         }

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import {
@@ -275,7 +276,7 @@ export class HarnessEngine {
     const activeAgents = this.store.listAgents().filter((agent) => ["running", "queued", "waiting_tool", "waiting_approval", "paused"].includes(agent.status));
     for (const agent of activeAgents) {
       const checkpointRuntime = agent.runtimeState?.runtime;
-      const safelyRecoverable = agent.routingPending === true || agent.turnCompleted === true || ["codex", "claude", "openai-api", "anthropic-api", "openrouter-api"].includes(String(checkpointRuntime))
+      const safelyRecoverable = agent.routingPending === true || agent.turnCompleted === true || ["codex", "claude", "openai-api", "anthropic-api", "google-api", "openrouter-api"].includes(String(checkpointRuntime))
         || (agent.status === "queued" && agent.runtimeState === null);
       if (!safelyRecoverable) {
         const updated = { ...agent, status: "failed" as const, error: "Daemon restarted during a provider call that has no durable checkpoint", updatedAt: now() };
@@ -331,6 +332,7 @@ export class HarnessEngine {
 
   async reloadConfiguration(workspace = process.cwd()): Promise<void> {
     this.tools.configure(this.config.tools);
+    this.skills.configure(this.config.skills);
     for (const [profile, semaphore] of this.semaphores) semaphore.updateLimit(this.config.profiles[profile]?.maxConcurrency ?? 1);
     await this.skills.load(workspace);
     await this.workflowRegistry.load(workspace);
@@ -1636,7 +1638,7 @@ export class HarnessEngine {
           type: "object",
           properties: {
             query: { type: "string" },
-            provider: { type: "string", enum: ["openai", "anthropic", "openrouter", "mock"] },
+            provider: { type: "string", enum: ["openai", "anthropic", "google", "openrouter", "mock"] },
             runtime: { type: "string", enum: ["api", "codex", "claude", "mock"] },
             capability: { type: "string", enum: ["text", "vision", "tools", "structured_output", "native_web"] },
             includeHidden: { type: "boolean" },
@@ -2318,7 +2320,35 @@ export class HarnessEngine {
         ...priorAgents.map((candidate) => `- agent ${candidate.role} [${candidate.status}]: ${(candidate.output ?? candidate.error ?? candidate.task).slice(0, 500)}`),
       ].join("\n")}`
       : "";
-    return `${mode}\n${planning}\n${delegation}\n${evaluation}\nFor multi-step work, maintain your durable ordered task list with update_task_list. Work only on the top unfinished item, mark it complete or skipped before advancing, and keep the list current as the work changes.\nUse list_tools to discover inactive tools. Use list_skills and read_skill to discover and load task-relevant skills lazily. Use record_context for important decisions, verified facts, and progress. Create a handoff before a context reset or transfer.\nWorkspace: ${agent.workspace}${contract}${skillCatalog}${skills}${durableContext}`;
+    const workspaceGuides = this.loadWorkspaceInstructions(agent.workspace);
+    const guideBlock = workspaceGuides ? `\n\nWorkspace instructions:\n${workspaceGuides}` : "";
+    return `${mode}\n${planning}\n${delegation}\n${evaluation}\nFor multi-step work, maintain your durable ordered task list with update_task_list. Work only on the top unfinished item, mark it complete or skipped before advancing, and keep the list current as the work changes.\nUse list_tools to discover inactive tools. Use list_skills and read_skill to discover and load task-relevant skills lazily. Use record_context for important decisions, verified facts, and progress. Create a handoff before a context reset or transfer.\nWorkspace: ${agent.workspace}${guideBlock}${contract}${skillCatalog}${skills}${durableContext}`;
+  }
+
+  private loadWorkspaceInstructions(workspace: string): string {
+    let canonicalRoot: string;
+    try { canonicalRoot = realpathSync(path.resolve(workspace)); } catch { return ""; }
+    const candidates = ["AGENTS.md", "CLAUDE.md", path.join(".saddlepoint", "INSTRUCTIONS.md")];
+    const sections: string[] = [];
+    let remaining = 12_000;
+    for (const rel of candidates) {
+      if (remaining <= 0) break;
+      const full = path.join(canonicalRoot, rel);
+      try {
+        const info = lstatSync(full);
+        if (!info.isFile()) continue;
+        const resolved = realpathSync(full);
+        if (!isWithin(canonicalRoot, resolved)) continue;
+        const raw = readFileSync(resolved, "utf8").trim();
+        if (!raw) continue;
+        const snippet = raw.length > remaining ? `${raw.slice(0, remaining)}\n...[truncated]` : raw;
+        sections.push(`[${rel}]\n${snippet}`);
+        remaining -= snippet.length;
+      } catch {
+        // Optional instruction file absent or unreadable.
+      }
+    }
+    return sections.join("\n\n");
   }
 
   private complexTask(session: Session): boolean {

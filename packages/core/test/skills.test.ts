@@ -38,7 +38,7 @@ describe("managed workspace skills", () => {
     expect(await readdir(workspace)).toEqual([]);
     const bundled = registry.summaries({ query: "builtin", includeShadowed: false });
     expect(bundled.map((skill) => skill.name)).toEqual([
-      "architect", "benchmark-checklist", "blast-radius", "create-formal-verification-skill", "create-verification-skill", "maintain-verification-skill", "ponytail", "socratic-tutor", "statechart", "why",
+      "architect", "arena", "benchmark-checklist", "blast-radius", "create-formal-verification-skill", "create-verification-skill", "how", "maintain-verification-skill", "ponytail", "poteto-mode", "review-rigor", "socratic-tutor", "statechart", "why",
     ]);
     for (const skill of bundled) {
       const document = SkillDocumentSchema.parse(registry.read(skill.path));
@@ -176,5 +176,30 @@ describe("managed workspace skills", () => {
     await expect(registry.create("escape", source("escape", "Do not escape.")))
       .rejects.toThrow("not a real directory");
     expect(await readdir(path.join(outside, "skills"))).toEqual([]);
+  });
+
+  it("supports disabling individual skills, muting entire sources, and mounting extraDirs", async () => {
+    const claudeDir = path.join(homeDirectory, ".claude", "skills", "claude-helper");
+    const extraLib = path.join(temporaryRoot, "team-skills");
+    const extraSkill = path.join(extraLib, "custom-audit");
+    await mkdir(claudeDir, { recursive: true });
+    await mkdir(extraSkill, { recursive: true });
+    await writeFile(path.join(claudeDir, "SKILL.md"), source("claude-helper", "External Claude skill."));
+    await writeFile(path.join(extraSkill, "SKILL.md"), source("custom-audit", "Team audit playbook."));
+
+    const registry = new SkillRegistry({
+      homeDirectory,
+      policy: { disabled: ["socratic-tutor"], disabledSources: ["claude"], extraDirs: [extraLib] },
+    });
+    await registry.load(workspace);
+
+    expect(registry.get("custom-audit")?.body).toBe("Team audit playbook.");
+    expect(registry.get("claude-helper")).toBeUndefined();
+    expect(registry.get("socratic-tutor")).toBeUndefined();
+    expect(registry.get("poteto-mode")?.source).toBe("builtin");
+    // Muted skills remain inspectable when includeShadowed is true so users can re-enable them.
+    const all = registry.summaries({ query: "", includeShadowed: true });
+    expect(all.find((item) => item.name === "claude-helper")?.active).toBe(false);
+    expect(all.find((item) => item.name === "socratic-tutor")?.active).toBe(false);
   });
 });

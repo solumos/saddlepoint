@@ -2,10 +2,14 @@
 
 `packages/core/skills` ships with `@saddlepoint/core`. The registry resolves it relative to its module, so discovery works from source, compiled output, and a relocated packaged installation without depending on the user's working directory. Built-ins use source `builtin`, global scope, read-only access, and precedence 6, after all workspace and personal roots. The normal catalog, permission checks, lazy reads, digests, and `skill.read` events apply. Users can duplicate them into managed workspace skills.
 
-Eight skills adapt Lauren Tan's MIT-licensed [Pstack](https://github.com/cursor/plugins/tree/41e400932eca14f289e7db717a70455256b6d388/pstack), reviewed on 2026-11-25:
+Twelve skills adapt Lauren Tan's MIT-licensed [Pstack](https://github.com/cursor/plugins/tree/41e400932eca14f289e7db717a70455256b6d388/pstack), reviewed on 2026-11-25 and extended on 2026-12-01:
 
 | Skill | Adaptation |
 | --- | --- |
+| `poteto-mode` | Rigorous end-to-end engineering playbook adapted natively to Saddlepoint's `update_task_list`, `record_context`, and `spawn_agent` review delegation instead of Cursor-specific orchestration. |
+| `arena` | Parallel 2–3 candidate exploration adapted natively to Saddlepoint's isolated `spawn_agent` git worktrees with pre-declared evaluation criteria and clean grafting. |
+| `how` | Read-only execution and data-flow tracer citing exact files, symbols, guards, and authoritative vs derived state. |
+| `review-rigor` | Anti-slop staff review playbook (adapted from Pstack's strict reviewer) hunting workarounds, duplicate state, swallowed errors, and weak tests. |
 | `blast-radius` | Preserve executable evidence and indirect-consumer analysis; remove mandatory Cursor review agents and sibling skills. |
 | `benchmark-checklist` | Preserve comparable work, correctness, variability, and bottleneck checks; use platform-appropriate tooling and existing evaluation records. |
 | `why` | Trace recorded rationale with source control and discovered connectors; label inference and missing history. |
@@ -15,9 +19,9 @@ Eight skills adapt Lauren Tan's MIT-licensed [Pstack](https://github.com/cursor/
 | `maintain-verification-skill` | Compare the feature map with source and live behavior; repair demonstrated drift without mandatory agents, PR publication, or normalizing regressions. |
 | `architect` | Compare concrete types, interfaces, state ownership, and module boundaries when the design warrants it; no required arena workflow. |
 
-The ninth skill, `ponytail`, adapts [DietrichGebert's Ponytail](https://github.com/DietrichGebert/ponytail/tree/ebd8654c2c627f721eb8f9c0d1bd4090a29f9e10), reviewed on 2026-11-25. It favors the smallest complete coding solution, reuse, and root-cause fixes while preserving required checks and requested behavior. Its scope is the current coding task; it adds no persistent session mode or personal release settings.
+The thirteenth skill, `ponytail`, adapts [DietrichGebert's Ponytail](https://github.com/DietrichGebert/ponytail/tree/ebd8654c2c627f721eb8f9c0d1bd4090a29f9e10), reviewed on 2026-11-25. It favors the smallest complete coding solution, reuse, and root-cause fixes while preserving required checks and requested behavior. Its scope is the current coding task; it adds no persistent session mode or personal release settings.
 
-The tenth skill, `socratic-tutor`, adapts [Jane Street's Socratic Tutor](https://github.com/janestreet/agent_skills/tree/469868f4489cbdbe178c775a0af05bb6bef63689/socratic-tutor), reviewed on 2026-11-26. It preserves diagnostic placement, levels 0–5, one question at a time, evidence-based progression, spaced review, and final assessment. It applies to requests for ongoing tutoring, quizzes, or practice, while ordinary questions receive ordinary answers. The adaptation makes stopping explicit and uses conversation or existing session context for continuity; it adds no learner database or runtime dependency. Try “Use socratic-tutor to teach me how Saddlepoint recovery works.”
+The fourteenth skill, `socratic-tutor`, adapts [Jane Street's Socratic Tutor](https://github.com/janestreet/agent_skills/tree/469868f4489cbdbe178c775a0af05bb6bef63689/socratic-tutor), reviewed on 2026-11-26. It preserves diagnostic placement, levels 0–5, one question at a time, evidence-based progression, spaced review, and final assessment. It applies to requests for ongoing tutoring, quizzes, or practice, while ordinary questions receive ordinary answers. The adaptation makes stopping explicit and uses conversation or existing session context for continuity; it adds no learner database or runtime dependency. Try “Use socratic-tutor to teach me how Saddlepoint recovery works.”
 
 Each skill records its exact upstream source in frontmatter. `packages/core/skills/LICENSE` retains Pstack's license; `packages/core/skills/ponytail/LICENSE` retains Ponytail's license; `packages/core/skills/socratic-tutor/LICENSE` retains Jane Street's license. These are maintained adaptations, not automatic mirrors: no runtime network fetch or home-directory installation occurs. No routing, tool, or delegation metadata is imposed by the collection.
 
@@ -31,4 +35,4 @@ The provider-neutral harness prompt advertises up to twenty task-ranked skill su
 
 Registry and deterministic harness tests establish discovery, bounded prompt summaries, full-catalog search, permission boundaries, audited reads, and retention. They do not establish how reliably a live model chooses or follows a workflow; that needs task-level evaluation on the relevant route.
 
-The complete Pstack mode, arena, and swarm are not bundled: they introduce Cursor-specific orchestration instead of using Saddlepoint's durable Agent control plane.
+Skill library filtering (`skills.disabled`, `skills.disabledSources`, `skills.extraDirs`) in `saddlepoint.yaml` and the TUI `/library` overlay let users mute unwanted third-party skill sources (such as `codex` or `claude`), disable individual skills, or mount additional skill library directories without modifying global files.

@@ -1,6 +1,8 @@
+import { execFile } from "node:child_process";
 import { stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 import type { HarnessClient } from "@saddlepoint/client";
 import { canonicalComposerCommand } from "@saddlepoint/protocol";
 import type { Agent, ApprovalMode, EvalTrial, ModelRouteCatalog, Session, Snapshot, TaskProfileRequest } from "@saddlepoint/protocol";
@@ -8,6 +10,9 @@ import { buildTuiFollowupCommand, type OverlayKind, type ViewAction } from "./co
 import { imageMediaType, workStyleOrchestration, type ComposerDraft } from "./draft.js";
 import { routeDetails } from "./routing.js";
 import { runSettingsCommand } from "./settings.js";
+import { formatUsageReport } from "./usage.js";
+
+const execFileAsync = promisify(execFile);
 
 export type PickerKind = "skills" | "tools" | "model" | "routing" | "workflow" | "workstyle" | "settings" | "accounts" | "default-model" | "routing-models";
 
@@ -52,6 +57,29 @@ export async function executeComposerInput(rawValue: string, ctx: CommandRouterC
   if (trimmed === "/quit" || trimmed === "/exit" || trimmed === "/q") { ctx.exit(); return; }
 
   const { client, snapshot, selectedSession, selectedAgent, sessionWorkspace, draft, modelCatalog } = ctx;
+
+  // Direct shell passthrough (!<command>) — runs in workspace without spending model tokens.
+  if (trimmed.startsWith("!")) {
+    const shellCmd = trimmed.slice(1).trim();
+    if (!shellCmd) throw new Error("Usage: !<command> (run a shell command in the current workspace)");
+    try {
+      const { stdout, stderr } = await execFileAsync("/bin/sh", ["-lc", shellCmd], {
+        cwd: sessionWorkspace,
+        timeout: 30_000,
+        maxBuffer: 500_000,
+      });
+      const combined = [stdout.trimEnd(), stderr.trimEnd()].filter(Boolean).join("\n") || "(no output)";
+      ctx.setMessage(`$ ${shellCmd}`);
+      ctx.onOutput(`$ ${shellCmd}\n\n${combined}`);
+    } catch (error) {
+      const err = error as Error & { stdout?: string; stderr?: string; code?: number | string };
+      const combined = [err.stdout?.trimEnd(), err.stderr?.trimEnd(), err.message].filter(Boolean).join("\n");
+      ctx.setMessage(`$ ${shellCmd} (exit ${err.code ?? 1})`);
+      ctx.onOutput(`$ ${shellCmd} (exit ${err.code ?? 1})\n\n${combined}`);
+    }
+    return;
+  }
+
   const tokens = trimmed.split(/\s+/);
   const command = tokens[0];
   const composerCommand = command ? canonicalComposerCommand(command) : undefined;
@@ -91,8 +119,33 @@ export async function executeComposerInput(rawValue: string, ctx: CommandRouterC
   // Overlays & navigation
   if (command === "/tasks" || command === "/sessions") { ctx.onOverlay("resume"); return; }
   if (command === "/agents") { ctx.onOverlay("agents"); return; }
+  if (command === "/library") { ctx.onOverlay("library"); return; }
   if (command === "/help") { ctx.onOverlay("help"); return; }
   if (command === "/decisions") { ctx.onOverlay("decisions"); return; }
+  if (command === "/usage" && tokens.length === 1) {
+    const sessionAgents = selectedSession ? snapshot.agents.filter((agent) => agent.sessionId === selectedSession.id) : [];
+    ctx.onOutput(formatUsageReport(selectedSession, sessionAgents));
+    return;
+  }
+  if (command === "/diff") {
+    try {
+      const [{ stdout: statusOut }, { stdout: diffOut }] = await Promise.all([
+        execFileAsync("git", ["status", "--short", "--branch"], { cwd: sessionWorkspace, timeout: 10_000, maxBuffer: 200_000 }),
+        execFileAsync("git", ["diff", "--stat", ...tokens.slice(1)], { cwd: sessionWorkspace, timeout: 10_000, maxBuffer: 500_000 }),
+      ]);
+      const { stdout: fullDiff } = await execFileAsync("git", ["diff", ...tokens.slice(1)], { cwd: sessionWorkspace, timeout: 10_000, maxBuffer: 500_000 });
+      const text = [
+        `GIT STATUS · ${sessionWorkspace}`,
+        statusOut.trimEnd() || "(clean)",
+        diffOut.trimEnd() ? `\nDIFF STAT\n${diffOut.trimEnd()}` : "",
+        fullDiff.trimEnd() ? `\nDIFF\n${fullDiff.trimEnd()}` : "\nNo unstaged changes.",
+      ].filter(Boolean).join("\n");
+      ctx.onOutput(text);
+    } catch (error) {
+      throw new Error(`Unable to inspect git diff: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    return;
+  }
   if (command === "/root") {
     if (selectedSession) ctx.onSession(selectedSession.id);
     else ctx.setMessage("No active session; start chatting below or use /resume.");

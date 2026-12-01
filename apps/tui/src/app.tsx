@@ -12,6 +12,7 @@ import { CommandOutput, Decisions } from "./decisions.js";
 import { watchSession, type ConnectionState } from "./live.js";
 import { agentPath, buildTranscriptBlocks, clean, partitionConversation, type TranscriptBlock } from "./navigation.js";
 import { AgentsOverlay, HelpOverlay, ResumeOverlay } from "./overlays.js";
+import { SkillLibraryOverlay } from "./skill-library.js";
 import { estimateBlockLines, LiveTurnView, TranscriptBlockView } from "./transcript.js";
 import { WelcomeBanner } from "./welcome.js";
 
@@ -429,6 +430,15 @@ export function App({ client, initial, initialWorkspace, initialModels, initialS
 
         {!confirmExit && !decisions && output === undefined && overlay === "help" && (
           <HelpOverlay onClose={() => setOverlay(null)} />
+        )}
+
+        {!confirmExit && !decisions && output === undefined && overlay === "library" && (
+          <SkillLibraryOverlay
+            client={client}
+            height={dialogHeight}
+            onInspect={(text) => { setOverlay(null); setOutput(text); }}
+            onClose={() => setOverlay(null)}
+          />
         )}
 
         {/* Per-conversation Composers (kept mounted with display="none" so drafts survive switching) */}

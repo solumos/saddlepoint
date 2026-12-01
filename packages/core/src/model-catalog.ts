@@ -39,6 +39,7 @@ export function routeTemplate(route: string): string {
 
 export function routeAllowed(route: string, profile: RoutingProfile): boolean {
   const template = routeTemplate(route);
+  if (!profile.allowDiscoveredModels && template !== route) return profile.allowedRoutes.includes(route);
   return profile.allowedRoutes.length === 0
     || profile.allowedRoutes.includes(route)
     || profile.allowedRoutes.includes(template)
@@ -55,7 +56,8 @@ export function recoverModelRoute(config: SaddlepointConfig, route: string): Mod
 
 function modelCapabilities(template: ModelRoute, model: ModelCatalogEntry): Capability[] {
   const capabilities = new Set(template.capabilities);
-  const reliableModalities = model.runtime === "codex" || model.provider === "anthropic" || model.provider === "openrouter";
+  const reliableModalities = model.runtime === "codex" || model.provider === "anthropic"
+    || model.provider === "google" || model.provider === "openrouter";
   if (reliableModalities) {
     const vision = model.inputModalities.some((item) => item === "image" || item === "vision");
     if (vision) capabilities.add("vision");
@@ -136,7 +138,8 @@ function routingMetadata(definition: ModelRoute, model: ModelCatalogEntry | unde
     outputCostPerMillion: output === undefined ? number(definition.metadata?.outputCostPerMillion) : output * 1_000_000,
     // The OpenAI API catalog includes non-generative models and does not advertise their capabilities.
     capabilityEvidence: configured || Boolean(model && (model.runtime === "codex" || model.runtime === "claude"
-      || model.provider === "anthropic" || (model.provider === "openrouter" && Array.isArray(model.detail.supportedParameters)))),
+      || model.provider === "anthropic" || model.provider === "google"
+      || (model.provider === "openrouter" && Array.isArray(model.detail.supportedParameters)))),
   };
 }
 

@@ -1,5 +1,5 @@
 import type { ModelRoute } from "@saddlepoint/protocol";
-import { AnthropicApiRuntime, OpenAiApiRuntime, OpenRouterApiRuntime } from "./api.js";
+import { AnthropicApiRuntime, GoogleApiRuntime, OpenAiApiRuntime, OpenRouterApiRuntime } from "./api.js";
 import { ClaudeAgentSdkRuntime } from "./claude.js";
 import { ChatGptRuntime } from "./chatgpt.js";
 import { MockRuntime } from "./mock.js";
@@ -15,6 +15,7 @@ export function runtimeFor(route: ModelRoute): AgentRuntime {
   if (route.runtime === "claude" && route.provider === "anthropic") return new ClaudeAgentSdkRuntime();
   if (route.runtime === "api" && route.provider === "openai") return new OpenAiApiRuntime();
   if (route.runtime === "api" && route.provider === "anthropic") return new AnthropicApiRuntime();
+  if (route.runtime === "api" && route.provider === "google") return new GoogleApiRuntime();
   if (route.runtime === "api" && route.provider === "openrouter") return new OpenRouterApiRuntime();
   throw new Error(`No runtime for ${route.provider}/${route.runtime}`);
 }

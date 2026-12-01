@@ -5,6 +5,7 @@ import {
   ModelRouteSchema,
   OrchestrationPolicySchema,
   RoutingProfileSchema,
+  SkillSourceSchema,
   type ModelRoute,
   type RoutingProfile,
 } from "@saddlepoint/protocol";
@@ -50,6 +51,13 @@ export const AdjudicationConfigSchema = z.object({
   inputCostPerMillion: z.number().nonnegative().default(0.042),
 });
 
+export const SkillLibraryConfigSchema = z.object({
+  disabled: z.array(z.string().min(1)).default([]),
+  disabledSources: z.array(SkillSourceSchema).default([]),
+  extraDirs: z.array(z.string().min(1)).default([]),
+}).default({ disabled: [], disabledSources: [], extraDirs: [] });
+export type SkillLibraryConfig = z.infer<typeof SkillLibraryConfigSchema>;
+
 export const SaddlepointConfigSchema = z.object({
   version: z.literal(1).default(1),
   daemon: z.object({
@@ -60,6 +68,7 @@ export const SaddlepointConfigSchema = z.object({
   profiles: z.record(z.string(), RoutingProfileSchema),
   adjudication: AdjudicationConfigSchema.optional(),
   tools: z.record(z.string(), ToolConfigSchema).default({}),
+  skills: SkillLibraryConfigSchema,
   orchestration: OrchestrationPolicySchema.default(OrchestrationPolicySchema.parse({})),
   mcpServers: z.record(z.string(), McpServerConfigSchema).default({}),
 }).superRefine((config, context) => {
@@ -71,7 +80,8 @@ export const SaddlepointConfigSchema = z.object({
     const valid = route.runtime === "codex" ? route.provider === "openai"
       : route.runtime === "claude" ? route.provider === "anthropic"
       : route.runtime === "mock" ? route.provider === "mock"
-        : route.runtime === "api" && (route.provider === "openai" || route.provider === "anthropic" || route.provider === "openrouter");
+        : route.runtime === "api" && (route.provider === "openai" || route.provider === "anthropic"
+          || route.provider === "google" || route.provider === "openrouter");
     if (!valid) context.addIssue({
       code: z.ZodIssueCode.custom,
       path: ["routes", name],
@@ -140,6 +150,7 @@ export const DEFAULT_CONFIG: SaddlepointConfig = {
     git: { enabled: true },
     web: { enabled: true },
   },
+  skills: { disabled: [], disabledSources: [], extraDirs: [] },
   orchestration: OrchestrationPolicySchema.parse({}),
   mcpServers: {},
 };

@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { Box, Text, useInput } from "ink";
 import type { Agent, Approval, Session } from "@saddlepoint/protocol";
+import { managerGroups } from "@saddlepoint/client/manager";
 import { activityLabel, currentActionSummary, type ActivityMap } from "./activity.js";
 import { suggestionWindow } from "./commands.js";
 import { clean, hierarchyRows } from "./navigation.js";
@@ -32,11 +33,18 @@ export function ResumeOverlay({ sessions, agents, approvals, activities, initial
   const [activeOnly, setActiveOnly] = useState(initialActiveOnly);
   const [index, setIndex] = useState(0);
 
-  const tasks = useMemo(() => sessions
-    .filter((item) => item.origin.kind !== "evaluation"
-      && (!activeOnly || !TERMINAL.has(item.status))
-      && (!query.trim() || `${item.title} ${item.workspace} ${item.id}`.toLowerCase().includes(query.trim().toLowerCase())))
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id)), [sessions, activeOnly, query]);
+  // Group sessions by attention needed: decisions first, then work in flight, then history.
+  const { tasks, groupOf } = useMemo(() => {
+    const matching = sessions
+      .filter((item) => item.origin.kind !== "evaluation"
+        && (!activeOnly || !TERMINAL.has(item.status))
+        && (!query.trim() || `${item.title} ${item.workspace} ${item.id}`.toLowerCase().includes(query.trim().toLowerCase())))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id));
+    const groups = managerGroups({ sessions: matching, approvals });
+    const labels = new Map<string, string>();
+    for (const group of groups) for (const item of group.sessions) labels.set(item.id, group.label);
+    return { tasks: groups.flatMap((group) => group.sessions), groupOf: (id: string) => labels.get(id) ?? "" };
+  }, [sessions, approvals, activeOnly, query]);
 
   const clamped = Math.max(0, Math.min(index, Math.max(0, tasks.length - 1)));
   const rowsVisible = Math.max(2, Math.floor((height - 6) / 2));
@@ -69,7 +77,10 @@ export function ResumeOverlay({ sessions, agents, approvals, activities, initial
       </Box>
       <Text dimColor wrap="truncate-end">Search: {query || "type to filter sessions…"}</Text>
       {win.items.map((task, offset) => {
-        const current = win.start + offset === clamped;
+        const position = win.start + offset;
+        const current = position === clamped;
+        const group = groupOf(task.id);
+        const heading = offset === 0 || group !== groupOf(tasks[position - 1]!.id) ? group : "";
         const rootAgent = agents.find((item) => item.id === task.rootAgentId);
         const pending = approvals.filter((item) => item.status === "pending" && item.sessionId === task.id).length;
         const glyph = statusGlyph(task.status);
@@ -77,6 +88,7 @@ export function ResumeOverlay({ sessions, agents, approvals, activities, initial
           ?? (rootAgent ? activityLabel(rootAgent, activities[rootAgent.id]) : task.status);
         return (
           <Box key={task.id} flexDirection="column">
+            {heading ? <Text bold dimColor wrap="truncate-end">{heading.toUpperCase()}</Text> : null}
             <Text color={current ? "cyan" : undefined} wrap="truncate-end">
               {current ? "› " : "  "}
               <Text color={glyph.color}>{glyph.icon} </Text>
@@ -171,14 +183,17 @@ export function HelpOverlay({ onClose }: { onClose(): void }) {
     <Box flexDirection="column" borderStyle="round" borderColor="magenta" paddingX={1}>
       <Text bold color="magenta">SADDLEPOINT SHORTCUTS & COMMANDS</Text>
       <Text><Text color="cyan">Shift+Tab</Text>   Cycle approval mode (contained → ask all → always approve)</Text>
-      <Text><Text color="cyan">Ctrl+O</Text>      Expand or collapse live actions, tools, and step details</Text>
-      <Text><Text color="cyan">Ctrl+D ×2</Text>   Exit the CLI (daemon and active tasks keep running)</Text>
+      <Text><Text color="cyan">Ctrl+O</Text>      Cycle actions: compact → expanded details → collapsed</Text>
+      <Text><Text color="cyan">↑ / ↓</Text>       Recall previous prompts from composer history</Text>
+      <Text><Text color="cyan">Ctrl+C / D</Text>  Ask to exit (press twice to exit immediately; daemon keeps running)</Text>
       <Text><Text color="cyan">Esc</Text>         Close overlays/menus, or return to Root from a subagent</Text>
+      <Text><Text color="cyan">!cmd / @</Text>    Run shell command directly (!git status) · @skill or @file mention</Text>
       <Text dimColor>────────────────────────────────────────────────────────────────</Text>
       <Text><Text color="cyan">/resume</Text>     Search & resume a past session (or unpause paused agent)</Text>
       <Text><Text color="cyan">/agents</Text>     Inspect agent tree & switch to a subagent conversation</Text>
-      <Text><Text color="cyan">/model</Text>      Pick model & thinking effort (/route explains routing)</Text>
-      <Text><Text color="cyan">/decisions</Text>  Review pending approvals & questions</Text>
+      <Text><Text color="cyan">/library</Text>    Browse, filter, mute/unmute sources, read & duplicate skills</Text>
+      <Text><Text color="cyan">/model</Text>      Pick model & thinking effort (/route explains · /usage tokens)</Text>
+      <Text><Text color="cyan">/diff</Text>       Inspect workspace git status & diff (/decisions approvals)</Text>
       <Text><Text color="cyan">/clear</Text>      Start a fresh conversation (/history loads older turns)</Text>
       <Text><Text color="cyan">/settings</Text>   Accounts, default model, routing pool, skills, MCP, config</Text>
       <Text dimColor>Press Esc or Enter to close</Text>

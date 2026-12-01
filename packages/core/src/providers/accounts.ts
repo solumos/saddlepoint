@@ -15,13 +15,16 @@ import type { SaddlepointConfig } from "../config.js";
 import { resolveCredential, storeCredential } from "../auth.js";
 import { providerCliEnvironment, resolveClaudeAgentExecutable, resolveExecutable } from "../executables.js";
 import { OpenAiAppServerClient } from "./chatgpt.js";
+import { GOOGLE_API_BASE_URL } from "./api.js";
 
 const execFileAsync = promisify(execFile);
 const DEFAULT_OPENROUTER_AUTH = "openrouter-api";
 const DEFAULT_OPENROUTER_TEMPLATE = "provider/openrouter/api";
+const DEFAULT_GOOGLE_AUTH = "google-api";
+const DEFAULT_GOOGLE_TEMPLATE = "provider/google/api";
 
 export interface ProviderLoginResult {
-  provider: "openai" | "anthropic" | "openrouter";
+  provider: "openai" | "anthropic" | "google" | "openrouter";
   runtime: "codex" | "claude" | "api";
   loginId: string;
   method: "browser" | "device-code" | "cli-browser" | "oauth-pkce";
@@ -75,6 +78,67 @@ export interface ProviderAccountManagerDependencies {
   claudeLoginPollMs?: number;
   claudeAuthStatus?: () => Promise<ClaudeAuthStatus>;
   openClaudeLogin?: (commandFile: string) => Promise<void>;
+}
+
+export interface GoogleModelDescriptor {
+  name: string;
+  displayName?: string;
+  description?: string;
+  supportedGenerationMethods?: string[];
+  inputTokenLimit?: number;
+  outputTokenLimit?: number;
+  thinking?: boolean;
+}
+
+/** Gemini's own model list reports which models generate content; the OpenAI-compatible list does not. */
+export async function googleModelList(credential: string, baseUrl?: string): Promise<GoogleModelDescriptor[]> {
+  const root = (baseUrl ?? GOOGLE_API_BASE_URL).replace(/\/openai\/?$/, "");
+  const models: GoogleModelDescriptor[] = [];
+  let pageToken: string | undefined;
+  do {
+    const url = new URL(`${root}/models`);
+    url.searchParams.set("pageSize", "200");
+    if (pageToken) url.searchParams.set("pageToken", pageToken);
+    const response = await fetch(url, { headers: { "x-goog-api-key": credential }, signal: AbortSignal.timeout(15_000) });
+    if (!response.ok) throw new Error(`Gemini models returned HTTP ${response.status}`);
+    const body = await response.json() as { models?: GoogleModelDescriptor[]; nextPageToken?: string };
+    models.push(...(body.models ?? []));
+    pageToken = body.nextPageToken;
+  } while (pageToken);
+  return models;
+}
+
+export function googleModels(
+  descriptors: GoogleModelDescriptor[],
+  templateRoute: string,
+  authName: string | null,
+  baseUrl: string,
+): ModelCatalogEntry[] {
+  return descriptors
+    .filter((model) => (model.supportedGenerationMethods ?? []).includes("generateContent"))
+    .map((model) => {
+      const id = model.name.replace(/^models\//, "");
+      // ponytail: the list endpoint does not advertise thinking levels; refine if Gemini starts reporting them.
+      const thinking = model.thinking === true || /^gemini-(?:[3-9]|2\.5)/.test(id);
+      return {
+        provider: "google" as const,
+        runtime: "api" as const,
+        id,
+        displayName: model.displayName ?? id,
+        description: model.description ?? "",
+        isDefault: false,
+        hidden: /embedding|aqa|imagen|veo|tts|image-generation|native-audio|-live-/.test(id),
+        reasoning: thinking ? ["low", "medium", "high"] : [],
+        inputModalities: ["text", "image"],
+        detail: {
+          templateRoute,
+          authName,
+          baseUrl,
+          maxInputTokens: model.inputTokenLimit,
+          maxOutputTokens: model.outputTokenLimit,
+        },
+      };
+    });
 }
 
 export class ProviderAccountManager {
@@ -514,13 +578,16 @@ export class ProviderAccountManager {
   }
 
   private async apiAccounts(): Promise<ProviderAccount[]> {
-    const identities = new Map<string, { provider: "openai" | "anthropic" | "openrouter"; auth?: string }>();
+    const identities = new Map<string, { provider: "openai" | "anthropic" | "google" | "openrouter"; auth?: string }>();
     for (const route of Object.values(this.config.routes)) {
       if (route.runtime !== "api" || route.provider === "mock") continue;
       identities.set(`${route.provider}:${route.auth ?? "default"}`, { provider: route.provider, auth: route.auth });
     }
     if (![...identities.values()].some((identity) => identity.provider === "openrouter")) {
       identities.set(`openrouter:${DEFAULT_OPENROUTER_AUTH}`, { provider: "openrouter", auth: DEFAULT_OPENROUTER_AUTH });
+    }
+    if (![...identities.values()].some((identity) => identity.provider === "google")) {
+      identities.set(`google:${DEFAULT_GOOGLE_AUTH}`, { provider: "google", auth: DEFAULT_GOOGLE_AUTH });
     }
     return Promise.all([...identities].map(async ([id, identity]) => {
       const credential = await resolveCredential(identity.auth, identity.provider);
@@ -542,6 +609,18 @@ export class ProviderAccountManager {
     for (const [name, route] of Object.entries(this.config.routes)) {
       if (route.runtime !== "api" || route.provider === "mock") continue;
       routes.set(`${route.provider}:${route.auth ?? "default"}:${route.baseUrl ?? "default"}`, { name, route });
+    }
+    if (![...routes.values()].some(({ route }) => route.provider === "google")) {
+      routes.set(`google:${DEFAULT_GOOGLE_AUTH}:default`, {
+        name: DEFAULT_GOOGLE_TEMPLATE,
+        route: {
+          provider: "google",
+          runtime: "api",
+          model: "gemini-3-pro-preview",
+          auth: DEFAULT_GOOGLE_AUTH,
+          capabilities: ["text", "vision", "tools", "structured_output"],
+        },
+      });
     }
     if (![...routes.values()].some(({ route }) => route.provider === "openrouter")) {
       routes.set(`openrouter:${DEFAULT_OPENROUTER_AUTH}:default`, {
@@ -596,6 +675,9 @@ export class ProviderAccountManager {
             });
           }
           return models;
+        }
+        if (route.provider === "google") {
+          return googleModels(await googleModelList(credential, route.baseUrl), templateRoute, route.auth ?? null, route.baseUrl ?? GOOGLE_API_BASE_URL);
         }
         const response = await fetch(`${route.baseUrl ?? "https://openrouter.ai/api/v1"}/models`, {
           headers: credential ? { authorization: `Bearer ${credential}` } : undefined,

@@ -88,7 +88,7 @@ describe("OpenRouter API runtime", () => {
       stream: true,
       stream_options: { include_usage: true },
     });
-    expect(requests[1]?.body.messages.at(-1)).toEqual({ role: "tool", tool_call_id: "call-1", content: '{"content":"Saddlepoint"}' });
+    expect(requests[1]?.body.messages.at(-1)).toEqual({ role: "tool", tool_call_id: "call-1", name: "filesystem__read", content: '{"content":"Saddlepoint"}' });
   });
 
   it("returns the provider error without leaking the credential", async () => {

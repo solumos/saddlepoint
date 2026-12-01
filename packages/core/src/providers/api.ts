@@ -8,6 +8,7 @@ import { messageText } from "./runtime.js";
 import { ProviderToolNameMap } from "./tool-names.js";
 
 const MAX_TOOL_ITERATIONS = 40;
+const CHAT_COMPLETION_CHECKPOINTS = new Set(["openrouter-api", "google-api"]);
 
 function outputLimit(request: RuntimeRequest, fallback?: number): number | undefined {
   const values = [request.route.maxOutputTokens, request.budget.maxTokens, fallback].filter((value): value is number => value !== undefined);
@@ -74,8 +75,8 @@ function checkpointWithFollowups(checkpoint: Record<string, unknown> | null, fol
   if (checkpoint.runtime === "anthropic-api" && Array.isArray(checkpoint.messages)) {
     return { ...checkpoint, messages: [...checkpoint.messages, ...followups.map((message) => ({ role: "user", content: anthropicContent(message) }))] };
   }
-  if (checkpoint.runtime === "openrouter-api" && Array.isArray(checkpoint.messages)) {
-    return { ...checkpoint, messages: [...checkpoint.messages, ...followups.map((message) => ({ role: "user", content: openRouterContent(message) }))] };
+  if (CHAT_COMPLETION_CHECKPOINTS.has(String(checkpoint.runtime)) && Array.isArray(checkpoint.messages)) {
+    return { ...checkpoint, messages: [...checkpoint.messages, ...followups.map((message) => ({ role: "user", content: chatMessageContent(message) }))] };
   }
   return checkpoint;
 }
@@ -322,7 +323,7 @@ async function readSse(response: Response, receive: (value: any) => void): Promi
   }
 }
 
-function openRouterContent(message: Message): string | any[] {
+function chatMessageContent(message: Message): string | any[] {
   const hasImage = message.content.some((item) => item.type === "image");
   if (!hasImage) return messageText(message);
   return message.content.flatMap((item): any[] => {
@@ -335,14 +336,28 @@ function openRouterContent(message: Message): string | any[] {
   });
 }
 
-export class OpenRouterApiRuntime extends ControllableApiRuntime {
+/** OpenAI-compatible `/chat/completions` providers differ only in base URL, headers and reasoning parameter. */
+abstract class ChatCompletionsApiRuntime extends ControllableApiRuntime {
+  protected abstract readonly provider: "openrouter" | "google";
+  protected abstract readonly label: string;
+  protected abstract readonly defaultBaseUrl: string;
+
+  protected headers(credential: string): Record<string, string> {
+    return { authorization: `Bearer ${credential}`, "content-type": "application/json" };
+  }
+
+  protected reasoningParameters(effort: NonNullable<ModelRoute["reasoning"]>): Record<string, unknown> {
+    return { reasoning: { effort } };
+  }
+
   protected async execute(request: RuntimeRequest): Promise<RuntimeResult> {
-    const credential = await resolveCredential(request.route.auth, "openrouter");
-    if (!credential) throw new Error("OpenRouter API credential is not configured");
-    const restored = request.checkpoint?.runtime === "openrouter-api" ? request.checkpoint : null;
+    const credential = await resolveCredential(request.route.auth, this.provider);
+    if (!credential) throw new Error(`${this.label} API credential is not configured`);
+    const checkpointRuntime = `${this.provider}-api`;
+    const restored = request.checkpoint?.runtime === checkpointRuntime ? request.checkpoint : null;
     const messages: any[] = Array.isArray(restored?.messages) ? restored.messages : [
       { role: "system", content: request.system },
-      ...request.messages.map((message) => ({ role: message.role, content: openRouterContent(message) })),
+      ...request.messages.map((message) => ({ role: message.role, content: chatMessageContent(message) })),
     ];
     let total: Usage = restored?.usage as Usage ?? { inputTokens: 0, outputTokens: 0, costUsd: 0 };
     const final: string[] = Array.isArray(restored?.output) ? restored.output.map(String) : [];
@@ -350,17 +365,15 @@ export class OpenRouterApiRuntime extends ControllableApiRuntime {
 
     for (let iteration = 0; iteration < MAX_TOOL_ITERATIONS; iteration += 1) {
       const messageId = randomUUID();
-      const response = await checkedResponse(await fetch(`${request.route.baseUrl ?? "https://openrouter.ai/api/v1"}/chat/completions`, {
+      const response = await checkedResponse(await fetch(`${request.route.baseUrl ?? this.defaultBaseUrl}/chat/completions`, {
         method: "POST",
-        headers: { authorization: `Bearer ${credential}`, "content-type": "application/json", "x-openrouter-title": "Saddlepoint" },
+        headers: this.headers(credential),
         body: JSON.stringify({
           model: request.route.model,
           messages,
           temperature: request.route.temperature,
           max_tokens: outputLimit(request),
-          reasoning: request.route.reasoning && request.route.reasoning !== "none"
-            ? { effort: request.route.reasoning }
-            : undefined,
+          ...(request.route.reasoning && request.route.reasoning !== "none" ? this.reasoningParameters(request.route.reasoning) : {}),
           stream: true,
           stream_options: { include_usage: true },
           tools: request.tools.map((tool) => ({ type: "function", function: { name: toolNames.toWire(tool.name), description: tool.description, parameters: tool.inputSchema } })),
@@ -387,13 +400,43 @@ export class OpenRouterApiRuntime extends ControllableApiRuntime {
       assertRuntimeBudget(request, total);
       messages.push({ role: "assistant", content: text || null, ...(toolCalls.length ? { tool_calls: toolCalls } : {}) });
       if (text) final.push(text);
-      request.onCheckpoint({ provider: "openrouter", runtime: "openrouter-api", responseId, messages, usage: total, output: final, status: toolCalls.length ? "tool_calls" : "completed", updatedAt: new Date().toISOString() });
-      if (toolCalls.length === 0) return { text: final.join("\n\n"), usage: total, extensions: { responseId, runtime: "openrouter-chat" } };
+      request.onCheckpoint({ provider: this.provider, runtime: checkpointRuntime, responseId, messages, usage: total, output: final, status: toolCalls.length ? "tool_calls" : "completed", updatedAt: new Date().toISOString() });
+      if (toolCalls.length === 0) return { text: final.join("\n\n"), usage: total, extensions: { responseId, runtime: `${this.provider}-chat` } };
       for (const call of toolCalls) {
         const result = await request.executeTool(toolNames.toCanonical(call.function.name), safeJson(call.function.arguments), call.id);
-        messages.push({ role: "tool", tool_call_id: call.id, content: typeof result === "string" ? result : JSON.stringify(result ?? null) });
+        // Gemini rejects tool replies without the function name it called.
+        messages.push({ role: "tool", tool_call_id: call.id, name: call.function.name, content: typeof result === "string" ? result : JSON.stringify(result ?? null) });
       }
     }
-    throw new Error(`OpenRouter tool loop exceeded ${MAX_TOOL_ITERATIONS} iterations`);
+    throw new Error(`${this.label} tool loop exceeded ${MAX_TOOL_ITERATIONS} iterations`);
+  }
+}
+
+export class OpenRouterApiRuntime extends ChatCompletionsApiRuntime {
+  protected readonly provider = "openrouter" as const;
+  protected readonly label = "OpenRouter";
+  protected readonly defaultBaseUrl = "https://openrouter.ai/api/v1";
+
+  protected headers(credential: string): Record<string, string> {
+    return { ...super.headers(credential), "x-openrouter-title": "Saddlepoint" };
+  }
+}
+
+export const GOOGLE_API_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai";
+
+/** Gemini's OpenAI-compatible surface takes `reasoning_effort`, and only three levels. */
+export function geminiReasoningEffort(effort: NonNullable<ModelRoute["reasoning"]>): "low" | "medium" | "high" {
+  if (effort === "minimal" || effort === "low") return "low";
+  if (effort === "medium") return "medium";
+  return "high";
+}
+
+export class GoogleApiRuntime extends ChatCompletionsApiRuntime {
+  protected readonly provider = "google" as const;
+  protected readonly label = "Gemini";
+  protected readonly defaultBaseUrl = GOOGLE_API_BASE_URL;
+
+  protected reasoningParameters(effort: NonNullable<ModelRoute["reasoning"]>): Record<string, unknown> {
+    return { reasoning_effort: geminiReasoningEffort(effort) };
   }
 }

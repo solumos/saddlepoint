@@ -8,7 +8,7 @@ import { AdjudicationConfigSchema, DEFAULT_CONFIG, SaddlepointConfigSchema } fro
 import { HarnessEngine } from "../src/engine.js";
 import { StateStore } from "../src/store.js";
 import type { RuntimeRequest, RuntimeResult } from "../src/providers/runtime.js";
-import { buildModelRouteCatalog } from "../src/model-catalog.js";
+import { buildModelRouteCatalog, modelRouteId } from "../src/model-catalog.js";
 
 const mocks = vi.hoisted(() => ({ credential: vi.fn(), run: vi.fn() }));
 vi.mock("../src/auth.js", () => ({ resolveCredential: mocks.credential }));
@@ -164,6 +164,26 @@ describe("Jev routing policy", () => {
 });
 
 describe("durable routed execution", () => {
+  it("executes only enabled model/effort variants and excludes discovered descendants of selected templates", async () => {
+    const restricted = SaddlepointConfigSchema.parse({ ...config, profiles: { default: { ...config.profiles.default,
+      allowedRoutes: ["deep"], allowDiscoveredModels: false, automaticReasoning: false,
+    } } });
+    const { engine, store, directory } = await fixture(restricted);
+    const discovered = modelRouteId("deep", "unselected-model");
+    engine.setModelRouteCatalog({ routes: [...catalog, { ...catalog[1]!, route: discovered, templateRoute: "deep", source: "discovered", model: "unselected-model" }], checkedAt: "now" }, {
+      ...routes, [discovered]: { ...routes.deep!, model: "unselected-model" },
+    });
+    choose = (criteria) => Object.keys(criteria).find((key) => criteria[key].model === routes.deep!.model) ?? "none";
+    const session = await engine.createSession({ prompt: "simple", workspace: directory });
+    await until(() => store.getSession(session.id)?.status === "completed");
+    expect(store.getAgent(session.rootAgentId!)?.routeSnapshot).toMatchObject({ model: routes.deep!.model, reasoning: "high" });
+    const offered = Object.values(requests[0].questions.candidate.criteria).filter((item: any) => item.model);
+    expect(offered).toHaveLength(1);
+    expect(offered[0]).toMatchObject({ model: routes.deep!.model, thinking: "high" });
+    expect(mocks.run).toHaveBeenCalledTimes(1);
+    await expect(engine.createSession({ prompt: "disabled override", workspace: directory, routeOverrides: { root: discovered } })).rejects.toThrow("outside profile allowlist");
+  });
+
   it.each([false, true])("keeps lifetime token budgets opt-in (explicit cap: %s)", async (capped) => {
     const budget = capped ? { maxTokens: 500_000 } : DEFAULT_CONFIG.profiles.default!.budget;
     const engineConfig = SaddlepointConfigSchema.parse({ ...config,
