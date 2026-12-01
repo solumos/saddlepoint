@@ -6,5 +6,3 @@ saddlepoint.yaml
 .DS_Store
 coverage/
 *.tsbuildinfo
-apps/electron/release/
-release/

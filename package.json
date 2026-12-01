@@ -11,15 +11,12 @@
     "build": "pnpm -r build",
     "typecheck": "pnpm --filter @saddlepoint/protocol build && pnpm --filter @saddlepoint/client build && pnpm --filter @saddlepoint/core build && pnpm -r typecheck",
     "test": "pnpm -r --if-present test",
-    "package:mac": "bash scripts/package-macos.sh",
     "dev:daemon": "pnpm --filter @saddlepoint/daemon dev",
     "dev:tui": "pnpm --filter @saddlepoint/tui dev",
-    "dev:electron": "pnpm --filter @saddlepoint/electron dev",
     "start": "pnpm --filter @saddlepoint/daemon start"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",
-    "electron-builder": "26.15.3",
     "typescript": "^5.8.3"
   }
 }
