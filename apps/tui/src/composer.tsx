@@ -323,8 +323,8 @@ export function Composer({ client, snapshot, selectedSession, selectedAgent, ini
     }
     if (command === "clear" || command === "new") { onAction({ type: "clear" }); return; }
     if (command === "output") { onOutput(message); return; }
-    if (["back", "active", "expand", "follow", "history"].includes(command)) {
-      onAction({ type: command as "back" | "active" | "expand" | "follow" | "history" });
+    if (["back", "active", "expand", "collapse", "follow", "history"].includes(command)) {
+      onAction({ type: command as "back" | "active" | "expand" | "collapse" | "follow" | "history" });
       return;
     }
     if (["route", "providers", "mcp", "workflows", "evals", "eval-runs", "auto-routing", "config", "exit", "quit"].includes(command)) {

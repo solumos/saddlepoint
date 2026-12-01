@@ -3,6 +3,7 @@ import { Box, Static, Text, useApp, useInput, useStdout } from "ink";
 import stringWidth from "string-width";
 import { agentConversation, agentHierarchy, type HarnessClient } from "@saddlepoint/client";
 import type { Agent, HarnessEvent, ModelRouteCatalog, SkillSummary, Snapshot } from "@saddlepoint/protocol";
+import { buildActionLookup, nextActionMode, type ActionMode } from "./action-list.js";
 import { ActiveAgentsBar, TurnActivity } from "./activity-view.js";
 import type { ActivityMap } from "./activity.js";
 import type { OverlayKind, ViewAction } from "./commands.js";
@@ -61,7 +62,7 @@ export function App({ client, initial, initialWorkspace, initialModels, initialS
   const [decisions, setDecisions] = useState<false | "manual" | "automatic">(false);
   const [output, setOutput] = useState<string>();
   const [confirmExit, setConfirmExit] = useState(false);
-  const [expandedByThread, setExpandedByThread] = useState<Record<string, boolean>>({});
+  const [actionModeByThread, setActionModeByThread] = useState<Record<string, ActionMode>>({});
   const [staticEpoch, setStaticEpoch] = useState(0);
 
   const live = useRef<ReturnType<typeof watchSession>>();
@@ -106,7 +107,8 @@ export function App({ client, initial, initialWorkspace, initialModels, initialS
   const root = agents.find((item) => item.id === session?.rootAgentId);
   const selected = hierarchy.find((item) => item.logicalId === logicalId) ?? root;
   const threadKey = selected && sessionId ? `${sessionId}/${selected.logicalId}` : "new";
-  const expanded = Boolean(expandedByThread[threadKey]);
+  const actionMode: ActionMode = actionModeByThread[threadKey] ?? "compact";
+  const expanded = actionMode === "expanded";
 
   const allPending = useMemo(() => snapshot.approvals.filter((item) => item.status === "pending"), [snapshot.approvals]);
   const notifiedDecisions = useRef(new Set<string>());
@@ -145,8 +147,12 @@ export function App({ client, initial, initialWorkspace, initialModels, initialS
     openThread(id, rootAgent?.logicalId);
   }, [snapshot.sessions, snapshot.agents, openThread]);
 
-  const toggleExpand = useCallback(() => {
-    setExpandedByThread((current) => ({ ...current, [threadKey]: !current[threadKey] }));
+  const cycleActionMode = useCallback(() => {
+    setActionModeByThread((current) => ({ ...current, [threadKey]: nextActionMode(current[threadKey] ?? "compact") }));
+  }, [threadKey]);
+
+  const setActionMode = useCallback((mode: ActionMode) => {
+    setActionModeByThread((current) => ({ ...current, [threadKey]: mode }));
   }, [threadKey]);
 
   const handleOverlay = useCallback((target: OverlayKind | "decisions") => {
@@ -159,7 +165,8 @@ export function App({ client, initial, initialWorkspace, initialModels, initialS
 
   const handleAction = useCallback((action: ViewAction) => {
     if (action.type === "clear") { openThread(undefined, undefined); return; }
-    if (action.type === "expand") { toggleExpand(); return; }
+    if (action.type === "expand") { setActionMode(actionMode === "expanded" ? "compact" : "expanded"); return; }
+    if (action.type === "collapse") { setActionMode("collapsed"); return; }
     if (action.type === "history") {
       if (sessionId && nextBefore !== null && !loading) void live.current?.loadOlder();
       else setNotice("Already at the beginning of this session.");
@@ -184,7 +191,7 @@ export function App({ client, initial, initialWorkspace, initialModels, initialS
       return;
     }
     setNotice("");
-  }, [openThread, toggleExpand, sessionId, nextBefore, loading, overlay, selected, root]);
+  }, [openThread, setActionMode, actionMode, sessionId, nextBefore, loading, overlay, selected, root]);
 
   const modalActive = Boolean(confirmExit || decisions || output !== undefined || overlay);
 
@@ -201,7 +208,7 @@ export function App({ client, initial, initialWorkspace, initialModels, initialS
       return;
     }
     if (modalActive || menuOpen) return;
-    if (key.ctrl && input === "o") { toggleExpand(); return; }
+    if (key.ctrl && input === "o") { cycleActionMode(); return; }
     if (key.escape && selected && root && selected.logicalId !== root.logicalId && sessionId) {
       openThread(sessionId, root.logicalId);
     }
@@ -216,6 +223,7 @@ export function App({ client, initial, initialWorkspace, initialModels, initialS
       : [],
     [hydrated, session, selected, agents, events, nextBefore],
   );
+  const actionLookup = useMemo(() => buildActionLookup(events), [events]);
   const { committed, live: liveEntries } = useMemo(() => partitionConversation(entries, selectedBusy), [entries, selectedBusy]);
   const committedBlocks = useMemo(() => buildTranscriptBlocks(committed), [committed]);
 
@@ -252,9 +260,9 @@ export function App({ client, initial, initialWorkspace, initialModels, initialS
     if (!staticItems.length) return 0;
     return staticItems.reduce((sum, item) => {
       if (item.kind === "header") return sum + (item.hasOlder ? 3 : 2);
-      return sum + estimateBlockLines(item.block, width, expanded);
+      return sum + estimateBlockLines(item.block, width, actionMode, actionLookup);
     }, 0);
-  }, [staticItems, width, expanded]);
+  }, [staticItems, width, actionMode, actionLookup]);
 
   const dynamicMinHeight = Math.max(0, size.rows - 1 - staticLines);
 
@@ -292,7 +300,7 @@ export function App({ client, initial, initialWorkspace, initialModels, initialS
                 </Box>
               );
             }
-            return <TranscriptBlockView key={item.id} block={item.block} width={width} expanded={expanded} />;
+            return <TranscriptBlockView key={item.id} block={item.block} width={width} mode={actionMode} actionLookup={actionLookup} />;
           }}
         </Static>
       )}
@@ -314,7 +322,7 @@ export function App({ client, initial, initialWorkspace, initialModels, initialS
         )}
 
         {session && selected && liveEntries.length > 0 && (
-          <LiveTurnView entries={liveEntries} width={width} expanded={expanded} />
+          <LiveTurnView entries={liveEntries} width={width} mode={actionMode} actionLookup={actionLookup} hideSteps={selectedBusy} />
         )}
 
         {/* Push live controls + composer cleanly to the bottom of the screen */}
@@ -327,7 +335,7 @@ export function App({ client, initial, initialWorkspace, initialModels, initialS
             activities={activities}
             connection={connection}
             submitting={false}
-            expanded={expanded}
+            mode={actionMode}
           />
         )}
 

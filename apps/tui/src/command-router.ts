@@ -102,8 +102,8 @@ export async function executeComposerInput(rawValue: string, ctx: CommandRouterC
     ctx.onAction({ type: "clear" });
     return;
   }
-  if (["/back", "/active", "/expand", "/follow", "/history"].includes(command ?? "")) {
-    ctx.onAction({ type: command!.slice(1) as "back" | "active" | "expand" | "follow" | "history" });
+  if (["/back", "/active", "/expand", "/collapse", "/follow", "/history"].includes(command ?? "")) {
+    ctx.onAction({ type: command!.slice(1) as "back" | "active" | "expand" | "collapse" | "follow" | "history" });
     return;
   }
   if (command === "/find") { ctx.onAction({ type: "find", query: tokens.slice(1).join(" ") }); return; }
@@ -468,7 +468,9 @@ export async function executeComposerInput(rawValue: string, ctx: CommandRouterC
         ? await client.rpc<{ authUrl?: string }>("provider.login.start", { provider: "anthropic", runtime: "claude" })
         : provider === "openrouter"
           ? await client.rpc<{ authUrl?: string }>("provider.login.start", { provider: "openrouter", runtime: "api", authName: tokens[2] ?? "openrouter-api" })
-          : (() => { throw new Error("Usage: /login chatgpt [device-code] | claude | openrouter [auth-name]"); })();
+          : provider === "gemini" || provider === "google"
+            ? (() => { throw new Error("Gemini authenticates with an API key: /credential google-api"); })()
+            : (() => { throw new Error("Usage: /login chatgpt [device-code] | claude | openrouter [auth-name] · Gemini: /credential google-api"); })();
     ctx.setMessage(result.authUrl
       ? `Open this URL: ${result.authUrl}${result.userCode ? ` · Enter code: ${result.userCode}` : ""}`
       : provider === "claude" ? "Complete the official Claude Code login in the Terminal window" : "Login started");

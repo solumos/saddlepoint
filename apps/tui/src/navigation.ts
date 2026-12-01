@@ -75,12 +75,15 @@ export type TranscriptBlock =
   | { kind: "steps"; id: string; entries: ConversationEntry[] }
   | { kind: "system"; id: string; text: string; error: boolean };
 
-const isStepEntry = (entry: ConversationEntry) => entry.phase === "commentary" || entry.phase === "tool";
+const isStepEntry = (entry: ConversationEntry) =>
+  entry.phase === "commentary"
+  || entry.phase === "tool"
+  || (entry.role === "system" && entry.phase === "error" && /\s·\sfailed\b/.test(entry.text));
 
 /**
  * Group durable conversation entries into semantic blocks for native scrollback
- * rendering. Progress commentary and tool events cluster together so they can
- * render either folded (one summary line) or expanded (each step inline).
+ * rendering. Progress commentary and tool lifecycle events (including failed
+ * tool calls) cluster together into an Antigravity-style collapsible ActionList.
  */
 export function buildTranscriptBlocks(entries: ConversationEntry[]): TranscriptBlock[] {
   const blocks: TranscriptBlock[] = [];
@@ -102,12 +105,13 @@ export function buildTranscriptBlocks(entries: ConversationEntry[]): TranscriptB
 }
 
 /**
- * Split entries into immutable committed blocks (for Ink <Static> native
- * scrollback) and the active turn's live entries (rendered dynamically above
- * the composer while the agent is still working/streaming).
+ * Split entries into immutable committed turns (for Ink <Static> native
+ * scrollback) and the latest turn (rendered dynamically above the composer so
+ * streaming output AND Ctrl+O action collapse/expand update instantly in-place
+ * without duplicating scrollback).
  */
-export function partitionConversation(entries: ConversationEntry[], busy: boolean): { committed: ConversationEntry[]; live: ConversationEntry[] } {
-  if (!busy || entries.length === 0) return { committed: entries, live: [] };
+export function partitionConversation(entries: ConversationEntry[], _busy = false): { committed: ConversationEntry[]; live: ConversationEntry[] } {
+  if (entries.length === 0) return { committed: [], live: [] };
   let lastUser = -1;
   for (let index = entries.length - 1; index >= 0; index--) {
     if (entries[index]!.role === "user") { lastUser = index; break; }

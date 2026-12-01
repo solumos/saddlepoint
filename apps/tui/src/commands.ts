@@ -8,6 +8,7 @@ export type ViewAction =
   | { type: "find"; query: string }
   | { type: "active" }
   | { type: "expand" }
+  | { type: "collapse" }
   | { type: "follow" }
   | { type: "history" }
   | { type: "clear" };
@@ -27,7 +28,8 @@ const OPERATIONAL_COMMANDS: readonly Omit<TuiCommandSuggestion, "shared">[] = [
   { id: "clear", description: "Start a fresh conversation.", group: "Tasks" },
   { id: "new", description: "Start a new task with the current draft overrides.", group: "Tasks" },
   { id: "help", description: "Show keyboard shortcuts and common commands.", group: "System" },
-  { id: "expand", description: "Expand or collapse live actions and step details.", group: "Agents" },
+  { id: "expand", description: "Expand or cycle action lists and step details.", group: "Agents" },
+  { id: "collapse", description: "Collapse action lists to a compact summary.", group: "Agents" },
   { id: "history", description: "Load earlier messages in this conversation.", group: "Agents" },
   { id: "back", description: "Return to the previous view.", group: "Tasks" },
   { id: "find", description: "Search sessions in the resume picker.", group: "Tasks" },

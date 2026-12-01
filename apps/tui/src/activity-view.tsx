@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Box, Text } from "ink";
 import type { Agent, Approval, Session } from "@saddlepoint/protocol";
+import { ActionList, activityStepsToActions, type ActionMode } from "./action-list.js";
 import { currentActionSummary, elapsed, turnStatus, type ActivityMap } from "./activity.js";
 import type { ConnectionState } from "./live.js";
 import { clean, hierarchyRows } from "./navigation.js";
@@ -8,14 +9,16 @@ import { clean, hierarchyRows } from "./navigation.js";
 const FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 const ACTIVE_STATUSES = new Set(["running", "queued", "waiting_tool"]);
 
-export function TurnActivity({ session, agents, activities, connection, submitting, expanded = false }: {
+export function TurnActivity({ session, agents, activities, connection, submitting, expanded = false, mode }: {
   session?: Session;
   agents: Agent[];
   activities: ActivityMap;
   connection: ConnectionState;
   submitting: boolean;
   expanded?: boolean;
+  mode?: ActionMode;
 }) {
+  const effectiveMode: ActionMode = mode ?? (expanded ? "expanded" : "compact");
   const [clock, setClock] = useState(Date.now());
   const status = session ? turnStatus(session, agents, activities, clock) : undefined;
   const animate = connection === "open" && (submitting || Boolean(status?.busy));
@@ -42,10 +45,11 @@ export function TurnActivity({ session, agents, activities, connection, submitti
     : "●";
 
   const steps = status?.steps ?? [];
+  const actions = activityStepsToActions(steps);
   const taskList = status?.taskList ?? [];
   const activeTask = taskList.find((item) => item.status === "in_progress");
   const doneTasks = taskList.filter((item) => item.status === "completed").length;
-  const visibleSteps = expanded ? steps.slice(-8) : [];
+  const modeHint = effectiveMode === "compact" ? "Ctrl+O details" : effectiveMode === "expanded" ? "Ctrl+O collapse" : "Ctrl+O expand";
 
   return (
     <Box flexDirection="column">
@@ -58,29 +62,20 @@ export function TurnActivity({ session, agents, activities, connection, submitti
             {status.active > 1 ? ` · ${status.active} agents working` : ""}
             {status.waiting ? ` · ${status.waiting} waiting for you` : ""}
             {status.queued ? ` · ${status.queued} messages queued` : ""}
-            {status.busy ? ` · Ctrl+O ${expanded ? "collapse" : "expand"}` : ""}
+            {status.busy ? ` · ${modeHint}` : ""}
           </Text>
         )}
       </Text>
-      {!disconnected && status?.busy && !expanded && status.detail && (
+      {!disconnected && status?.busy && actions.length > 0 && (
+        <ActionList actions={actions} mode={effectiveMode} spinner={spinner} showHeader={effectiveMode === "collapsed"} maxCompact={6} />
+      )}
+      {!disconnected && status?.busy && actions.length === 0 && effectiveMode !== "collapsed" && status.detail && (
         <Text dimColor wrap="truncate-end">  ⎿ {clean(status.detail)}</Text>
       )}
-      {!disconnected && status?.busy && !expanded && activeTask && (
+      {!disconnected && status?.busy && effectiveMode === "compact" && activeTask && (
         <Text dimColor wrap="truncate-end">  ▸ [{doneTasks}/{taskList.length}] {clean(activeTask.step)}</Text>
       )}
-      {!disconnected && status?.busy && !expanded && steps.length > 1 && (
-        <Text dimColor wrap="truncate-end">  ▸ {steps.length} actions in this turn · Ctrl+O to expand</Text>
-      )}
-      {!disconnected && expanded && visibleSteps.length > 0 && (
-        <Box flexDirection="column">
-          {visibleSteps.map((step) => (
-            <Text key={step.id} color={step.status === "failed" ? "red" : step.status === "running" ? "cyan" : "gray"} wrap="wrap">
-              {"  "}{step.status === "running" ? spinner : step.status === "failed" ? "✗" : "✓"} {clean(step.title)}{step.detail ? ` · ${clean(step.detail)}` : ""}
-            </Text>
-          ))}
-        </Box>
-      )}
-      {!disconnected && expanded && taskList.length > 0 && (
+      {!disconnected && status?.busy && effectiveMode === "expanded" && taskList.length > 0 && (
         <Box flexDirection="column">
           {taskList.map((item) => (
             <Text key={item.id} color={item.status === "in_progress" ? "cyan" : item.status === "completed" ? "green" : "gray"} wrap="wrap">

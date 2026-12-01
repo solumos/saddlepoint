@@ -2,6 +2,7 @@ import React from "react";
 import { Box, Text } from "ink";
 import wrapAnsi from "wrap-ansi";
 import type { ConversationEntry } from "@saddlepoint/client";
+import { ActionList, coalesceStepActions, type ActionLookup, type ActionMode } from "./action-list.js";
 import { renderMarkdown } from "./markdown.js";
 import { buildTranscriptBlocks, clean, type TranscriptBlock } from "./navigation.js";
 
@@ -11,10 +12,16 @@ function renderLines(text: string, width: number, markdown: boolean): string[] {
   return wrapAnsi(clean(text), safeWidth, { hard: true, trim: true }).split("\n");
 }
 
-export function estimateBlockLines(block: TranscriptBlock, width: number, expanded: boolean): number {
+export function estimateBlockLines(block: TranscriptBlock, width: number, mode: ActionMode = "compact", lookup?: ActionLookup): number {
   if (block.kind === "steps") {
-    if (!expanded) return 2; // 1 line + marginBottom
-    return block.entries.reduce((sum, entry) => sum + renderLines(entry.text, width, entry.phase !== "tool").length, 0) + 1;
+    const actions = coalesceStepActions(block.entries, lookup);
+    if (mode === "collapsed") {
+      const failed = actions.filter((item) => item.kind === "tool" && item.status === "failed").length;
+      return 2 + failed;
+    }
+    const toolCount = actions.filter((item) => item.kind === "tool").length;
+    const shown = mode === "expanded" ? actions.length : Math.min(toolCount || actions.length, 6) + (toolCount > 6 ? 1 : 0);
+    return Math.max(2, shown + 2);
   }
   return renderLines(block.text, width, block.kind === "answer").length + 1;
 }
@@ -41,10 +48,11 @@ function PrefixedBlock({ marker, markerColor, text, width, markdown = false, col
   );
 }
 
-export function TranscriptBlockView({ block, width, expanded }: {
+export function TranscriptBlockView({ block, width, mode = "compact", actionLookup }: {
   block: TranscriptBlock;
   width: number;
-  expanded: boolean;
+  mode?: ActionMode;
+  actionLookup?: ActionLookup;
 }) {
   if (block.kind === "user") {
     return (
@@ -67,39 +75,28 @@ export function TranscriptBlockView({ block, width, expanded }: {
       </Box>
     );
   }
-  // Steps block (commentary + tool events)
-  if (!expanded) {
-    const count = block.entries.length;
-    const latest = block.entries.at(-1);
-    const preview = latest ? clean(latest.text).replace(/\s+/g, " ").trim().slice(0, Math.max(12, width - 34)) : "";
-    return (
-      <Box flexDirection="column" marginBottom={1}>
-        <Text color="gray" wrap="truncate-end">
-          ▸ {count} {count === 1 ? "step" : "steps"}{preview ? ` · ${preview}` : ""} · Ctrl+O to expand
-        </Text>
-      </Box>
-    );
-  }
+  const actions = coalesceStepActions(block.entries, actionLookup);
   return (
-    <Box flexDirection="column" marginBottom={1}>
-      {block.entries.map((entry) => entry.phase === "tool"
-        ? <PrefixedBlock key={entry.id} marker="⎿" markerColor="gray" color="gray" text={entry.text} width={width} />
-        : <PrefixedBlock key={entry.id} marker="⋯" markerColor="gray" dim text={entry.text} width={width} markdown />)}
+    <Box flexDirection="column" width={width} marginBottom={1}>
+      <ActionList actions={actions} mode={mode} />
     </Box>
   );
 }
 
-export function LiveTurnView({ entries, width, expanded }: {
+export function LiveTurnView({ entries, width, mode = "compact", actionLookup, hideSteps = false }: {
   entries: ConversationEntry[];
   width: number;
-  expanded: boolean;
+  mode?: ActionMode;
+  actionLookup?: ActionLookup;
+  hideSteps?: boolean;
 }) {
   if (!entries.length) return null;
-  const blocks = buildTranscriptBlocks(entries);
+  const blocks = buildTranscriptBlocks(entries).filter((block) => !hideSteps || block.kind !== "steps");
+  if (!blocks.length) return null;
   return (
     <Box flexDirection="column">
       {blocks.map((block) => (
-        <TranscriptBlockView key={block.id} block={block} width={width} expanded={expanded} />
+        <TranscriptBlockView key={block.id} block={block} width={width} mode={mode} actionLookup={actionLookup} />
       ))}
     </Box>
   );
