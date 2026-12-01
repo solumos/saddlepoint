@@ -17,6 +17,7 @@ import { ProviderToolNameMap } from "./tool-names.js";
 
 const PROTECTED_CREDENTIAL_FILES = [
   "~/.claude",
+  "~/.gemini",
   "~/.ssh",
   "~/.aws",
   "~/.config/gh",
@@ -31,6 +32,8 @@ const PROTECTED_CREDENTIAL_ENVIRONMENT = [
   "CLAUDE_CODE_OAUTH_TOKEN",
   "CLAUDE_CONFIG_DIR",
   "OPENAI_API_KEY",
+  "GEMINI_API_KEY",
+  "GOOGLE_API_KEY",
   "OPENROUTER_API_KEY",
   "TYPESAFE_API_KEY",
   "GH_TOKEN",

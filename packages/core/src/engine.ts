@@ -276,7 +276,7 @@ export class HarnessEngine {
     const activeAgents = this.store.listAgents().filter((agent) => ["running", "queued", "waiting_tool", "waiting_approval", "paused"].includes(agent.status));
     for (const agent of activeAgents) {
       const checkpointRuntime = agent.runtimeState?.runtime;
-      const safelyRecoverable = agent.routingPending === true || agent.turnCompleted === true || ["codex", "claude", "openai-api", "anthropic-api", "google-api", "openrouter-api"].includes(String(checkpointRuntime))
+      const safelyRecoverable = agent.routingPending === true || agent.turnCompleted === true || ["codex", "claude", "gemini", "openai-api", "anthropic-api", "google-api", "openrouter-api"].includes(String(checkpointRuntime))
         || (agent.status === "queued" && agent.runtimeState === null);
       if (!safelyRecoverable) {
         const updated = { ...agent, status: "failed" as const, error: "Daemon restarted during a provider call that has no durable checkpoint", updatedAt: now() };

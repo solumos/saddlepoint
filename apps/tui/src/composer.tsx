@@ -192,16 +192,38 @@ export function Composer({ client, snapshot, selectedSession, selectedAgent, ini
         const workflows = await client.rpc<Array<{ id: string; description?: string }>>("workflows.list");
         options = workflows.map((workflow) => ({ id: workflow.id, label: workflow.id, description: workflow.description ?? "Workflow" }));
       } else if (kind === "accounts") {
-        const providers = await client.providers();
+        const [providers, configState] = await Promise.all([
+          client.providers(),
+          client.rpc<{ routing?: { credentialConfigured?: boolean } }>("config.get").catch(() => ({ routing: undefined })),
+        ]);
         options = ACCOUNT_CONNECTIONS.map((connection) => {
+          if (connection.provider === "typesafe") {
+            const connected = configState.routing?.credentialConfigured === true;
+            return {
+              id: connection.id,
+              label: `${connection.name} · ${connected ? "connected" : "not connected"}`,
+              description: `${connection.description} · Enter to ${connected ? "update key" : "set key"}`,
+            };
+          }
           const account = providers.accounts.find((item) => item.provider === connection.provider && item.runtime === connection.runtime);
-          return { id: connection.id, label: `${connection.name} · ${account?.authenticated ? "connected" : "not connected"}`, description: `${account?.authenticated ? account.label : connection.description} · Enter to ${account?.authenticated ? "reconnect" : "connect"}` };
+          const connected = account?.authenticated === true;
+          const actionHint = connection.credential
+            ? (connected ? "update key" : "set key")
+            : (connected ? "reconnect" : "connect");
+          const statusDetail = connected
+            ? account.label
+            : (!connection.credential && account?.error ? `${connection.description} (${account.error})` : connection.description);
+          return {
+            id: connection.id,
+            label: `${connection.name} · ${connected ? "connected" : "not connected"}`,
+            description: `${statusDetail} · Enter to ${actionHint}`,
+          };
         });
       } else if (kind === "settings") {
         const descriptions: Record<string, string> = {
           library: "Browse, mute/unmute sources, read & duplicate skills",
-          "routing-models": "Enable providers, models and thinking levels", accounts: "Connect Gemini, Claude or OpenRouter", "default-model": "Persist the default model", "auto-routing": "Automatic Jev routing on/off",
-          credential: "Store an API credential in Keychain", skill: "Create, edit, duplicate, or delete skills", try: "Try a tool", "mcp-add": "Add an MCP server",
+          "routing-models": "Enable providers, models and thinking levels", accounts: "Connect ChatGPT, Claude, Gemini, OpenRouter or API keys", "default-model": "Persist the default model", "auto-routing": "Automatic Jev routing on/off",
+          credential: "Store or remove an API key in Keychain", skill: "Create, edit, duplicate, or delete skills", try: "Try a tool", "mcp-add": "Add an MCP server",
           mcp: "MCP connection status", "local-tool": "Scaffold a local MCP tool", config: "Edit the full configuration in $EDITOR",
         };
         options = (selectedAgent?.parentId ? ["model", "attach"] : ["model", "skills", "tools", "routing", "workstyle", "cwd", "approvals", ...Object.keys(descriptions)]).map((id) => ({ id, label: id, description: descriptions[id] ?? `Configure ${id}` }));
@@ -256,7 +278,13 @@ export function Composer({ client, snapshot, selectedSession, selectedAgent, ini
       setSecretName(undefined); setInput("");
       if (!value) { setMessage("Credential entry cancelled"); return; }
       setSubmitting(true);
-      try { await client.rpc("auth.set", { name, value }); setMessage(`Stored '${name}' in macOS Keychain`); }
+      try {
+        await client.rpc("auth.set", { name, value });
+        const profileName = selectedSession?.routingProfile ?? draft.routingProfile;
+        setModelCatalog(await client.models(profileName, true));
+        await refresh();
+        setMessage(`Stored '${name}' in macOS Keychain and refreshed models`);
+      }
       catch (error) { setMessage(error instanceof Error ? error.message : String(error)); }
       finally { setSubmitting(false); }
       return;

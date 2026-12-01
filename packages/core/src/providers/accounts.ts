@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -13,11 +13,15 @@ import type { ServerNotification } from "@saddlepoint/protocol/providers/openai"
 import type { ModelCatalogEntry, ProviderAccount, ProviderSnapshot } from "@saddlepoint/protocol";
 import type { SaddlepointConfig } from "../config.js";
 import { resolveCredential, storeCredential } from "../auth.js";
-import { providerCliEnvironment, resolveClaudeAgentExecutable, resolveExecutable } from "../executables.js";
+import { findExecutable, providerCliEnvironment, resolveClaudeAgentExecutable, resolveExecutable } from "../executables.js";
 import { OpenAiAppServerClient } from "./chatgpt.js";
 import { GOOGLE_API_BASE_URL } from "./api.js";
 
 const execFileAsync = promisify(execFile);
+const DEFAULT_OPENAI_AUTH = "openai-api";
+const DEFAULT_OPENAI_TEMPLATE = "provider/openai/api";
+const DEFAULT_ANTHROPIC_AUTH = "anthropic-api";
+const DEFAULT_ANTHROPIC_TEMPLATE = "provider/anthropic/api";
 const DEFAULT_OPENROUTER_AUTH = "openrouter-api";
 const DEFAULT_OPENROUTER_TEMPLATE = "provider/openrouter/api";
 const DEFAULT_GOOGLE_AUTH = "google-api";
@@ -25,7 +29,7 @@ const DEFAULT_GOOGLE_TEMPLATE = "provider/google/api";
 
 export interface ProviderLoginResult {
   provider: "openai" | "anthropic" | "google" | "openrouter";
-  runtime: "codex" | "claude" | "api";
+  runtime: "codex" | "claude" | "gemini" | "api";
   loginId: string;
   method: "browser" | "device-code" | "cli-browser" | "oauth-pkce";
   authUrl?: string;
@@ -39,7 +43,7 @@ interface OpenRouterLogin {
   timer: ReturnType<typeof setTimeout>;
 }
 
-interface ClaudeLogin {
+interface TerminalCliLogin {
   directory: string;
   interval: ReturnType<typeof setInterval>;
   timeout: ReturnType<typeof setTimeout>;
@@ -47,6 +51,12 @@ interface ClaudeLogin {
 }
 
 export interface ClaudeAuthStatus extends Record<string, unknown> {
+  loggedIn: boolean;
+  authMethod?: string;
+  email?: string;
+}
+
+export interface GeminiAuthStatus extends Record<string, unknown> {
   loggedIn: boolean;
   authMethod?: string;
   email?: string;
@@ -66,6 +76,138 @@ export function claudeLoginScript(executable: string): string {
   return `#!/bin/zsh\nprintf '\\nSaddlepoint opened the official Claude Code login. Complete authentication here.\\n\\n'\nexec ${shellQuote(executable)} auth login --claudeai\n`;
 }
 
+export function geminiLoginScript(executable: string): string {
+  return [
+    "#!/bin/zsh",
+    "unset GEMINI_API_KEY GOOGLE_API_KEY",
+    "printf '\\nSaddlepoint opened the official Gemini CLI login.\\nChoose \"Login with Google\" to sign in with your Google account, then exit with /quit.\\n\\n'",
+    `exec ${shellQuote(executable)}`,
+    "",
+  ].join("\n");
+}
+
+export function geminiConfigDirectory(home = os.homedir()): string {
+  const base = process.env.GEMINI_CLI_HOME?.trim() || home;
+  return path.join(base, ".gemini");
+}
+
+async function readJsonRecord(file: string): Promise<Record<string, unknown> | null> {
+  try {
+    const raw = await readFile(file, "utf8");
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? parsed as Record<string, unknown>
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Observe official Gemini CLI Google-account login state without extracting or copying tokens. */
+export async function readGeminiCliAuthStatus(configDir = geminiConfigDirectory()): Promise<GeminiAuthStatus> {
+  const [oauth, accounts, settings] = await Promise.all([
+    readJsonRecord(path.join(configDir, "oauth_creds.json")),
+    readJsonRecord(path.join(configDir, "google_accounts.json")),
+    readJsonRecord(path.join(configDir, "settings.json")),
+  ]);
+  const hasOauth = Boolean(
+    oauth && (
+      (typeof oauth.refresh_token === "string" && oauth.refresh_token.trim().length > 0)
+      || (typeof oauth.access_token === "string" && oauth.access_token.trim().length > 0)
+    ),
+  );
+  const email = typeof accounts?.active === "string" && accounts.active.trim()
+    ? accounts.active.trim()
+    : undefined;
+  const security = settings?.security as Record<string, unknown> | undefined;
+  const securityAuth = security?.auth as Record<string, unknown> | undefined;
+  const selectedType = typeof securityAuth?.selectedType === "string"
+    ? securityAuth.selectedType
+    : typeof settings?.selectedAuthType === "string"
+      ? settings.selectedAuthType
+      : undefined;
+  return {
+    loggedIn: hasOauth,
+    ...(hasOauth ? { authMethod: selectedType && /oauth/i.test(selectedType) ? selectedType : "oauth-personal" } : {}),
+    ...(email ? { email } : {}),
+  };
+}
+
+export const GEMINI_CLI_MODELS: readonly ModelCatalogEntry[] = [
+  {
+    provider: "google",
+    runtime: "gemini",
+    id: "auto",
+    displayName: "Gemini Auto (CLI)",
+    description: "Automatic model selection via Gemini CLI Google account login.",
+    isDefault: true,
+    hidden: false,
+    reasoning: [],
+    inputModalities: ["text", "image"],
+    detail: {},
+  },
+  {
+    provider: "google",
+    runtime: "gemini",
+    id: "gemini-2.5-pro",
+    displayName: "Gemini 2.5 Pro",
+    description: "Gemini 2.5 Pro via Gemini CLI Google account login.",
+    isDefault: false,
+    hidden: false,
+    reasoning: ["low", "medium", "high"],
+    inputModalities: ["text", "image"],
+    detail: { maxInputTokens: 1_048_576 },
+  },
+  {
+    provider: "google",
+    runtime: "gemini",
+    id: "gemini-2.5-flash",
+    displayName: "Gemini 2.5 Flash",
+    description: "Gemini 2.5 Flash via Gemini CLI Google account login.",
+    isDefault: false,
+    hidden: false,
+    reasoning: ["low", "medium", "high"],
+    inputModalities: ["text", "image"],
+    detail: { maxInputTokens: 1_048_576 },
+  },
+  {
+    provider: "google",
+    runtime: "gemini",
+    id: "gemini-2.5-flash-lite",
+    displayName: "Gemini 2.5 Flash-Lite",
+    description: "Lightweight Gemini 2.5 Flash-Lite via Gemini CLI Google account login.",
+    isDefault: false,
+    hidden: false,
+    reasoning: [],
+    inputModalities: ["text", "image"],
+    detail: { maxInputTokens: 1_048_576 },
+  },
+  {
+    provider: "google",
+    runtime: "gemini",
+    id: "gemini-3-pro-preview",
+    displayName: "Gemini 3 Pro Preview",
+    description: "Gemini 3 Pro preview via Gemini CLI Google account login.",
+    isDefault: false,
+    hidden: false,
+    reasoning: ["low", "medium", "high"],
+    inputModalities: ["text", "image"],
+    detail: { maxInputTokens: 1_048_576 },
+  },
+  {
+    provider: "google",
+    runtime: "gemini",
+    id: "gemini-3-flash-preview",
+    displayName: "Gemini 3 Flash Preview",
+    description: "Gemini 3 Flash preview via Gemini CLI Google account login.",
+    isDefault: false,
+    hidden: false,
+    reasoning: ["low", "medium", "high"],
+    inputModalities: ["text", "image"],
+    detail: { maxInputTokens: 1_048_576 },
+  },
+];
+
 export interface ProviderLoginCompletion {
   loginId: string | null;
   success: boolean;
@@ -78,6 +220,11 @@ export interface ProviderAccountManagerDependencies {
   claudeLoginPollMs?: number;
   claudeAuthStatus?: () => Promise<ClaudeAuthStatus>;
   openClaudeLogin?: (commandFile: string) => Promise<void>;
+  geminiExecutable?: string;
+  geminiConfigDir?: string;
+  geminiLoginPollMs?: number;
+  geminiAuthStatus?: () => Promise<GeminiAuthStatus>;
+  openGeminiLogin?: (commandFile: string) => Promise<void>;
 }
 
 export interface GoogleModelDescriptor {
@@ -143,7 +290,8 @@ export function googleModels(
 
 export class ProviderAccountManager {
   private readonly chatGptLogins = new Map<string, OpenAiAppServerClient>();
-  private readonly claudeLogins = new Map<string, ClaudeLogin>();
+  private readonly claudeLogins = new Map<string, TerminalCliLogin>();
+  private readonly geminiLogins = new Map<string, TerminalCliLogin>();
   private readonly openRouterLogins = new Map<string, OpenRouterLogin>();
   private cachedSnapshot?: { expiresAt: number; value: ProviderSnapshot };
 
@@ -159,15 +307,16 @@ export class ProviderAccountManager {
 
   async snapshot(force = false): Promise<ProviderSnapshot> {
     if (!force && this.cachedSnapshot && this.cachedSnapshot.expiresAt > Date.now()) return this.cachedSnapshot.value;
-    const [chatgpt, claude, apiAccounts, apiModels] = await Promise.all([
+    const [chatgpt, claude, gemini, apiAccounts, apiModels] = await Promise.all([
       this.chatGptSnapshot(),
       this.claudeSnapshot(),
+      this.geminiSnapshot(),
       this.apiAccounts(),
       this.apiModels(),
     ]);
     const value = {
-      accounts: [...chatgpt.accounts, claude.account, ...apiAccounts],
-      models: [...chatgpt.models, ...claude.models, ...apiModels],
+      accounts: [...chatgpt.accounts, claude.account, gemini.account, ...apiAccounts],
+      models: [...chatgpt.models, ...claude.models, ...gemini.models, ...apiModels],
       checkedAt: new Date().toISOString(),
     };
     this.cachedSnapshot = { expiresAt: Date.now() + 30_000, value };
@@ -400,6 +549,107 @@ export class ProviderAccountManager {
     this.finishOpenRouterLogin(loginId);
   }
 
+  // Authentication stays inside Google's unmodified Gemini CLI; Saddlepoint observes only status.
+  async startGeminiLogin(onEvent: (event: ProviderLoginCompletion & { output?: string }) => void): Promise<ProviderLoginResult> {
+    this.invalidate();
+    const loginId = randomUUID();
+    const gemini = this.dependencies.geminiExecutable ?? findExecutable("gemini");
+    if (!gemini) {
+      throw new Error("Gemini CLI ('gemini') not found. Install it with 'npm install -g @google/gemini-cli' or 'brew install gemini-cli', or use a Gemini API key via '/credential google-api'.");
+    }
+    const existing = await this.geminiAuthStatus();
+    if (existing.loggedIn) {
+      onEvent({ loginId, success: true, error: null });
+      return { provider: "google", runtime: "gemini", loginId, method: "cli-browser" };
+    }
+    if ((this.dependencies.platform ?? process.platform) !== "darwin") {
+      throw new Error("Gemini login requires an interactive terminal; run 'gemini' to sign in with Google and refresh providers");
+    }
+    const directory = await mkdtemp(path.join(os.tmpdir(), "saddlepoint-gemini-login-"));
+    const commandFile = path.join(directory, "Gemini Login.command");
+    await writeFile(commandFile, geminiLoginScript(gemini), { mode: 0o700 });
+    const login: TerminalCliLogin = {
+      directory,
+      interval: undefined as unknown as ReturnType<typeof setInterval>,
+      timeout: undefined as unknown as ReturnType<typeof setTimeout>,
+      checking: false,
+    };
+    login.timeout = setTimeout(() => {
+      this.finishGeminiLogin(loginId);
+      onEvent({ loginId, success: false, error: "Gemini authorization expired after 10 minutes" });
+    }, 10 * 60_000);
+    login.timeout.unref?.();
+    this.geminiLogins.set(loginId, login);
+    try {
+      if (this.dependencies.openGeminiLogin) await this.dependencies.openGeminiLogin(commandFile);
+      else {
+        await execFileAsync("/usr/bin/open", ["-a", "Terminal", commandFile], {
+          cwd: this.workspace,
+          env: providerCliEnvironment(),
+          timeout: 15_000,
+        });
+      }
+    } catch (error) {
+      this.finishGeminiLogin(loginId);
+      throw error;
+    }
+    onEvent({ loginId, success: false, error: null, output: "Complete the official Gemini CLI Google sign-in in the Terminal window." });
+    login.interval = setInterval(() => void this.pollGeminiLogin(loginId, onEvent), this.dependencies.geminiLoginPollMs ?? 1_000);
+    login.interval.unref?.();
+    return { provider: "google", runtime: "gemini", loginId, method: "cli-browser" };
+  }
+
+  cancelGeminiLogin(loginId: string): void {
+    if (!this.geminiLogins.has(loginId)) throw new Error(`Gemini login '${loginId}' is not active`);
+    this.finishGeminiLogin(loginId);
+  }
+
+  private async geminiAuthStatus(): Promise<GeminiAuthStatus> {
+    if (this.dependencies.geminiAuthStatus) return this.dependencies.geminiAuthStatus();
+    return readGeminiCliAuthStatus(this.dependencies.geminiConfigDir ?? geminiConfigDirectory());
+  }
+
+  private async pollGeminiLogin(
+    loginId: string,
+    onEvent: (event: ProviderLoginCompletion & { output?: string }) => void,
+  ): Promise<void> {
+    const login = this.geminiLogins.get(loginId);
+    if (!login || login.checking) return;
+    login.checking = true;
+    try {
+      const status = await this.geminiAuthStatus();
+      if (!status.loggedIn) return;
+      this.finishGeminiLogin(loginId);
+      this.invalidate();
+      onEvent({ loginId, success: true, error: null });
+    } catch {
+      // Keep polling while the official Gemini CLI login Terminal is active.
+    } finally {
+      const active = this.geminiLogins.get(loginId);
+      if (active) active.checking = false;
+    }
+  }
+
+  private finishGeminiLogin(loginId: string): void {
+    const login = this.geminiLogins.get(loginId);
+    if (!login) return;
+    clearInterval(login.interval);
+    clearTimeout(login.timeout);
+    this.geminiLogins.delete(loginId);
+    void rm(login.directory, { recursive: true, force: true });
+  }
+
+  async logoutGemini(): Promise<void> {
+    const dir = this.dependencies.geminiConfigDir ?? geminiConfigDirectory();
+    await rm(path.join(dir, "oauth_creds.json"), { force: true });
+    const accountsPath = path.join(dir, "google_accounts.json");
+    const accounts = await readJsonRecord(accountsPath);
+    if (accounts && "active" in accounts) {
+      await writeFile(accountsPath, `${JSON.stringify({ ...accounts, active: null }, null, 2)}\n`, { mode: 0o600 }).catch(() => undefined);
+    }
+    this.invalidate();
+  }
+
   async logoutClaude(): Promise<void> {
     await execFileAsync(resolveExecutable("claude"), ["auth", "logout"], {
       cwd: this.workspace,
@@ -425,6 +675,7 @@ export class ProviderAccountManager {
     for (const client of this.chatGptLogins.values()) client.close();
     this.chatGptLogins.clear();
     for (const loginId of this.claudeLogins.keys()) this.finishClaudeLogin(loginId);
+    for (const loginId of this.geminiLogins.keys()) this.finishGeminiLogin(loginId);
     for (const loginId of this.openRouterLogins.keys()) this.finishOpenRouterLogin(loginId);
   }
 
@@ -577,17 +828,57 @@ export class ProviderAccountManager {
     }
   }
 
+  private async geminiSnapshot(): Promise<{ account: ProviderAccount; models: ModelCatalogEntry[] }> {
+    try {
+      const installed = Boolean(this.dependencies.geminiExecutable ?? findExecutable("gemini"));
+      const status = await this.geminiAuthStatus();
+      const authenticated = installed && status.loggedIn === true;
+      return {
+        account: {
+          id: "google:gemini",
+          provider: "google",
+          runtime: "gemini",
+          authenticated,
+          authMethod: authenticated ? String(status.authMethod ?? "oauth-personal") : null,
+          label: status.email ? String(status.email) : "Gemini (Google account)",
+          detail: { ...status, cliInstalled: installed },
+          error: installed ? null : "Gemini CLI not installed (npm i -g @google/gemini-cli)",
+        },
+        models: authenticated ? GEMINI_CLI_MODELS.map((model) => ({ ...model, detail: { ...model.detail } })) : [],
+      };
+    } catch (error) {
+      return {
+        account: {
+          id: "google:gemini",
+          provider: "google",
+          runtime: "gemini",
+          authenticated: false,
+          authMethod: null,
+          label: "Gemini (Google account)",
+          detail: {},
+          error: error instanceof Error ? error.message : String(error),
+        },
+        models: [],
+      };
+    }
+  }
+
   private async apiAccounts(): Promise<ProviderAccount[]> {
     const identities = new Map<string, { provider: "openai" | "anthropic" | "google" | "openrouter"; auth?: string }>();
     for (const route of Object.values(this.config.routes)) {
       if (route.runtime !== "api" || route.provider === "mock") continue;
       identities.set(`${route.provider}:${route.auth ?? "default"}`, { provider: route.provider, auth: route.auth });
     }
-    if (![...identities.values()].some((identity) => identity.provider === "openrouter")) {
-      identities.set(`openrouter:${DEFAULT_OPENROUTER_AUTH}`, { provider: "openrouter", auth: DEFAULT_OPENROUTER_AUTH });
-    }
-    if (![...identities.values()].some((identity) => identity.provider === "google")) {
-      identities.set(`google:${DEFAULT_GOOGLE_AUTH}`, { provider: "google", auth: DEFAULT_GOOGLE_AUTH });
+    const defaults: Array<{ provider: "openai" | "anthropic" | "google" | "openrouter"; auth: string }> = [
+      { provider: "openai", auth: DEFAULT_OPENAI_AUTH },
+      { provider: "anthropic", auth: DEFAULT_ANTHROPIC_AUTH },
+      { provider: "google", auth: DEFAULT_GOOGLE_AUTH },
+      { provider: "openrouter", auth: DEFAULT_OPENROUTER_AUTH },
+    ];
+    for (const fallback of defaults) {
+      if (![...identities.values()].some((identity) => identity.provider === fallback.provider)) {
+        identities.set(`${fallback.provider}:${fallback.auth}`, fallback);
+      }
     }
     return Promise.all([...identities].map(async ([id, identity]) => {
       const credential = await resolveCredential(identity.auth, identity.provider);
@@ -609,6 +900,30 @@ export class ProviderAccountManager {
     for (const [name, route] of Object.entries(this.config.routes)) {
       if (route.runtime !== "api" || route.provider === "mock") continue;
       routes.set(`${route.provider}:${route.auth ?? "default"}:${route.baseUrl ?? "default"}`, { name, route });
+    }
+    if (![...routes.values()].some(({ route }) => route.provider === "openai")) {
+      routes.set(`openai:${DEFAULT_OPENAI_AUTH}:default`, {
+        name: DEFAULT_OPENAI_TEMPLATE,
+        route: {
+          provider: "openai",
+          runtime: "api",
+          model: "gpt-5",
+          auth: DEFAULT_OPENAI_AUTH,
+          capabilities: ["text", "vision", "tools", "structured_output"],
+        },
+      });
+    }
+    if (![...routes.values()].some(({ route }) => route.provider === "anthropic")) {
+      routes.set(`anthropic:${DEFAULT_ANTHROPIC_AUTH}:default`, {
+        name: DEFAULT_ANTHROPIC_TEMPLATE,
+        route: {
+          provider: "anthropic",
+          runtime: "api",
+          model: "claude-sonnet-4-5",
+          auth: DEFAULT_ANTHROPIC_AUTH,
+          capabilities: ["text", "vision", "tools", "structured_output"],
+        },
+      });
     }
     if (![...routes.values()].some(({ route }) => route.provider === "google")) {
       routes.set(`google:${DEFAULT_GOOGLE_AUTH}:default`, {
@@ -651,7 +966,14 @@ export class ProviderAccountManager {
             hidden: false,
             reasoning: [],
             inputModalities: ["text"],
-            detail: { templateRoute, created: model.created, ownedBy: model.owned_by, shutdownDate: model.shutdown_date ?? null },
+            detail: {
+              templateRoute,
+              authName: route.auth ?? null,
+              baseUrl: route.baseUrl ?? "https://api.openai.com/v1",
+              created: model.created,
+              ownedBy: model.owned_by,
+              shutdownDate: model.shutdown_date ?? null,
+            },
           }));
         }
         if (route.provider === "anthropic") {
@@ -671,7 +993,15 @@ export class ProviderAccountManager {
                 ? ["low", "medium", "high", "xhigh", "max"].filter((level) => (effort as any)[level]?.supported)
                 : [],
               inputModalities: model.capabilities?.image_input.supported ? ["text", "image"] : ["text"],
-              detail: { templateRoute, createdAt: model.created_at, maxInputTokens: model.max_input_tokens, maxOutputTokens: model.max_tokens, capabilities: model.capabilities },
+              detail: {
+                templateRoute,
+                authName: route.auth ?? null,
+                baseUrl: route.baseUrl ?? "https://api.anthropic.com",
+                createdAt: model.created_at,
+                maxInputTokens: model.max_input_tokens,
+                maxOutputTokens: model.max_tokens,
+                capabilities: model.capabilities,
+              },
             });
           }
           return models;

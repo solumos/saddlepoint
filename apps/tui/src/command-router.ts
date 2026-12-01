@@ -172,8 +172,22 @@ export async function executeComposerInput(rawValue: string, ctx: CommandRouterC
     return;
   }
   if (command === "/credential") {
-    const name = tokens[1];
-    if (!name || !/^[a-zA-Z][a-zA-Z0-9_-]*$/.test(name)) throw new Error("Usage: /credential <name>, e.g. /credential typesafe-api");
+    const action = tokens[1];
+    if (action === "delete" || action === "remove") {
+      const target = tokens[2];
+      if (!target || !/^[a-zA-Z][a-zA-Z0-9_-]*$/.test(target)) {
+        throw new Error("Usage: /credential delete <openai-api|anthropic-api|google-api|openrouter-api|typesafe-api>");
+      }
+      await client.rpc("auth.delete", { name: target });
+      ctx.setModelCatalog(await client.models(selectedSession?.routingProfile ?? draft.routingProfile, true));
+      ctx.setMessage(`Removed '${target}' from macOS Keychain`);
+      await ctx.refresh();
+      return;
+    }
+    const name = action;
+    if (!name || !/^[a-zA-Z][a-zA-Z0-9_-]*$/.test(name)) {
+      throw new Error("Usage: /credential <openai-api|anthropic-api|google-api|openrouter-api|typesafe-api> | delete <name>");
+    }
     ctx.setSecretName(name);
     ctx.setMessage(`Paste the secret for '${name}' (hidden) · stored in macOS Keychain · empty Enter cancels`);
     return;
@@ -519,14 +533,39 @@ export async function executeComposerInput(rawValue: string, ctx: CommandRouterC
       ? await client.rpc("provider.login.start", { provider: "openai", runtime: "codex", method: tokens[2] === "device-code" ? "device-code" : "browser" })
       : provider === "claude"
         ? await client.rpc<{ authUrl?: string }>("provider.login.start", { provider: "anthropic", runtime: "claude" })
-        : provider === "openrouter"
-          ? await client.rpc<{ authUrl?: string }>("provider.login.start", { provider: "openrouter", runtime: "api", authName: tokens[2] ?? "openrouter-api" })
-          : provider === "gemini" || provider === "google"
-            ? (() => { throw new Error("Gemini authenticates with an API key: /credential google-api"); })()
-            : (() => { throw new Error("Usage: /login chatgpt [device-code] | claude | openrouter [auth-name] · Gemini: /credential google-api"); })();
+        : provider === "gemini" || provider === "google"
+          ? await client.rpc<{ authUrl?: string }>("provider.login.start", { provider: "google", runtime: "gemini" })
+          : provider === "openrouter"
+            ? await client.rpc<{ authUrl?: string }>("provider.login.start", { provider: "openrouter", runtime: "api", authName: tokens[2] ?? "openrouter-api" })
+            : (() => { throw new Error("Usage: /login chatgpt [device-code] | claude | gemini | openrouter [auth-name] · API keys: /credential <openai-api|anthropic-api|google-api|openrouter-api|typesafe-api>"); })();
     ctx.setMessage(result.authUrl
       ? `Open this URL: ${result.authUrl}${result.userCode ? ` · Enter code: ${result.userCode}` : ""}`
-      : provider === "claude" ? "Complete the official Claude Code login in the Terminal window" : "Login started");
+      : provider === "claude"
+        ? "Complete the official Claude Code login in the Terminal window"
+        : provider === "gemini" || provider === "google"
+          ? "Complete the official Gemini CLI Google sign-in in the Terminal window"
+          : "Login started");
+    await ctx.refresh();
+    return;
+  }
+  if (command === "/logout") {
+    const target = tokens[1];
+    if (target === "chatgpt" || target === "codex") {
+      await client.rpc("provider.logout", { provider: "openai", runtime: "codex" });
+      ctx.setMessage("Signed out of ChatGPT");
+    } else if (target === "claude") {
+      await client.rpc("provider.logout", { provider: "anthropic", runtime: "claude" });
+      ctx.setMessage("Signed out of Claude");
+    } else if (target === "gemini" || target === "google") {
+      await client.rpc("provider.logout", { provider: "google", runtime: "gemini" });
+      ctx.setMessage("Signed out of Gemini");
+    } else if (target && /^[a-zA-Z][a-zA-Z0-9_-]*$/.test(target)) {
+      await client.rpc("auth.delete", { name: target });
+      ctx.setMessage(`Removed '${target}' from macOS Keychain`);
+    } else {
+      throw new Error("Usage: /logout chatgpt | claude | gemini | <credential-name>");
+    }
+    ctx.setModelCatalog(await client.models(selectedSession?.routingProfile ?? draft.routingProfile, true));
     await ctx.refresh();
     return;
   }

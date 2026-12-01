@@ -52,17 +52,15 @@ saddlepoint -p "<prompt>"       # Non-interactive one-shot print mode
 
 ## Connect a Provider
 
-Set an environment variable or connect directly inside the TUI:
+Run `/accounts` inside the TUI to connect subscriptions, OAuth accounts, or API keys — or set environment variables directly:
 
-| Provider | TUI Setup | Environment Variable |
-| --- | --- | --- |
-| Claude subscription | `/login claude` | — (uses official Claude CLI) |
-| ChatGPT subscription | `/login chatgpt` | — (uses official Codex CLI) |
-| Google Gemini | `/credential google-api` | `GEMINI_API_KEY` or `GOOGLE_API_KEY` |
-| OpenAI API | `/credential openai-api` | `OPENAI_API_KEY` |
-| Anthropic API | `/credential anthropic-api` | `ANTHROPIC_API_KEY` |
-| OpenRouter | `/login openrouter` | `OPENROUTER_API_KEY` |
-| Auto-routing (Jev) | `/credential typesafe-api` | `TYPESAFE_API_KEY` |
+| Provider | Interactive Login | API Key (Keychain) | Environment Variable |
+| --- | --- | --- | --- |
+| Claude | `/login claude` (Claude Code) | `/credential anthropic-api` | `ANTHROPIC_API_KEY` |
+| ChatGPT / OpenAI | `/login chatgpt` (Codex CLI) | `/credential openai-api` | `OPENAI_API_KEY` |
+| Google Gemini | `/login gemini` (Gemini CLI) | `/credential google-api` | `GEMINI_API_KEY` or `GOOGLE_API_KEY` |
+| OpenRouter | `/login openrouter` (OAuth PKCE) | `/credential openrouter-api` | `OPENROUTER_API_KEY` |
+| Auto-routing (Jev) | — | `/credential typesafe-api` | `TYPESAFE_API_KEY` |
 
 Copy [saddlepoint.example.yaml](./saddlepoint.example.yaml) to `saddlepoint.yaml` (or run `/config`) to customize routes, profiles, budgets, MCP servers, or skill library filters (`skills.disabled`, `skills.disabledSources`, `skills.extraDirs`).
 

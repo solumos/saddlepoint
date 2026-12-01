@@ -9,11 +9,11 @@ export type ConfigDocument = Record<string, any>;
 
 /** Settings commands grouped by Accounts, Skills & tools, and Advanced. */
 export const SETTINGS_COMMANDS = [
-  { id: "accounts", description: "Show and connect Gemini, Claude and OpenRouter accounts.", group: "Accounts" },
+  { id: "accounts", description: "Show and connect ChatGPT, Claude, Gemini, OpenRouter and API keys.", group: "Accounts" },
   { id: "routing-models", description: "Enable providers, models and thinking levels for this routing profile.", group: "Accounts" },
   { id: "default-model", description: "Persist the default model for the routing profile.", group: "Accounts" },
   { id: "auto-routing", description: "Show or set automatic Jev routing (on|off).", group: "Accounts" },
-  { id: "credential", description: "Store an API credential in macOS Keychain.", group: "Accounts" },
+  { id: "credential", description: "Store or remove an API key in macOS Keychain.", group: "Accounts" },
   { id: "skill", description: "Create, edit, duplicate, or delete a workspace skill.", group: "Capabilities" },
   { id: "try", description: "Try a tool with JSON input in a durable trial session.", group: "Capabilities" },
   { id: "mcp-add", description: "Add an MCP server by command or URL.", group: "Capabilities" },
@@ -23,17 +23,39 @@ export const SETTINGS_COMMANDS = [
   { id: "eval-cancel", description: "Cancel an evaluation run.", group: "Evaluations" },
 ] as const;
 
-export const ACCOUNT_CONNECTIONS = [
-  { id: "gemini", name: "Gemini", provider: "google", runtime: "api", description: "Google AI Studio API key", credential: "google-api" },
-  { id: "claude", name: "Claude", provider: "anthropic", runtime: "claude", description: "Claude subscription" },
-  { id: "openrouter", name: "OpenRouter", provider: "openrouter", runtime: "api", description: "API models" },
-] as const;
+export interface AccountConnection {
+  readonly id: string;
+  readonly name: string;
+  readonly provider: "openai" | "anthropic" | "google" | "openrouter" | "typesafe";
+  readonly runtime: "codex" | "claude" | "gemini" | "api";
+  readonly description: string;
+  readonly credential?: string;
+}
 
-const SUBSCRIPTION_RUNTIMES = new Set(["claude"]);
+export const ACCOUNT_CONNECTIONS: readonly AccountConnection[] = [
+  { id: "chatgpt", name: "ChatGPT", provider: "openai", runtime: "codex", description: "ChatGPT subscription (Codex CLI)" },
+  { id: "claude", name: "Claude", provider: "anthropic", runtime: "claude", description: "Claude subscription (Claude Code)" },
+  { id: "gemini", name: "Gemini", provider: "google", runtime: "gemini", description: "Google account (Gemini CLI)" },
+  { id: "openrouter", name: "OpenRouter", provider: "openrouter", runtime: "api", description: "OpenRouter OAuth login" },
+  { id: "openai-api", name: "OpenAI API key", provider: "openai", runtime: "api", description: "OPENAI_API_KEY / Keychain", credential: "openai-api" },
+  { id: "anthropic-api", name: "Anthropic API key", provider: "anthropic", runtime: "api", description: "ANTHROPIC_API_KEY / Keychain", credential: "anthropic-api" },
+  { id: "google-api", name: "Gemini API key", provider: "google", runtime: "api", description: "GEMINI_API_KEY / Keychain", credential: "google-api" },
+  { id: "openrouter-api", name: "OpenRouter API key", provider: "openrouter", runtime: "api", description: "OPENROUTER_API_KEY / Keychain", credential: "openrouter-api" },
+  { id: "typesafe-api", name: "TypeSafe Jev API key", provider: "typesafe", runtime: "api", description: "TYPESAFE_API_KEY / Keychain (auto-routing)", credential: "typesafe-api" },
+];
+
+export const DEFAULT_API_AUTH_BY_PROVIDER: Record<string, string> = {
+  openai: "openai-api",
+  anthropic: "anthropic-api",
+  google: "google-api",
+  openrouter: "openrouter-api",
+};
+
+const SUBSCRIPTION_RUNTIMES = new Set(["codex", "claude", "gemini"]);
 
 /** Subscription models first, keeping catalog order within each group. */
 export function orderModelRoutes(routes: AvailableModelRoute[]): AvailableModelRoute[] {
-  const rank = (route: AvailableModelRoute) => route.runtime === "claude" ? 0 : 1;
+  const rank = (route: AvailableModelRoute) => SUBSCRIPTION_RUNTIMES.has(route.runtime) ? 0 : 1;
   return routes.map((route, index) => ({ route, index })).sort((a, b) => rank(a.route) - rank(b.route) || a.index - b.index).map((item) => item.route);
 }
 
@@ -52,9 +74,10 @@ export function withDefaultRoute(config: ConfigDocument, profileName: string, en
   const slug = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
   const model = slug(entry.model);
   const routeName = entry.source === "configured" ? entry.route : model.startsWith(`${slug(base)}-`) ? model : `${slug(base)}-${model}`;
+  const defaultAuth = entry.runtime === "api" ? DEFAULT_API_AUTH_BY_PROVIDER[entry.provider] : undefined;
   if (!routes[routeName]) routes[routeName] = template
     ? { ...template, model: entry.model, capabilities: entry.capabilities }
-    : { provider: entry.provider, runtime: entry.runtime, model: entry.model, capabilities: entry.capabilities, ...(entry.provider === "openrouter" ? { auth: "openrouter-api" } : {}) };
+    : { provider: entry.provider, runtime: entry.runtime, model: entry.model, capabilities: entry.capabilities, ...(defaultAuth ? { auth: defaultAuth } : {}) };
   const allowedRoutes: string[] = profile.allowedRoutes ?? [];
   const nextProfile = { ...profile, defaultRoute: routeName, allowedRoutes: allowedRoutes.length && !allowedRoutes.includes(routeName) ? [...allowedRoutes, routeName] : allowedRoutes };
   return { config: { ...config, routes, profiles: { ...config.profiles, [profileName]: nextProfile } }, routeName };

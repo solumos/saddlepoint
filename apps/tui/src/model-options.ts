@@ -1,5 +1,5 @@
 import { ReasoningEffortSchema, type AvailableModelRoute, type ModelRoute } from "@saddlepoint/protocol";
-import { orderModelRoutes, type ConfigDocument } from "./settings.js";
+import { DEFAULT_API_AUTH_BY_PROVIDER, orderModelRoutes, type ConfigDocument } from "./settings.js";
 
 export interface ModelOption {
   id: string;
@@ -19,8 +19,11 @@ export function modelOptions(catalog: AvailableModelRoute[], config: ConfigDocum
   const ordered = orderModelRoutes(catalog).sort((a, b) => Number(b.source === "configured") - Number(a.source === "configured"));
   for (const entry of ordered) {
     const template = config.routes[entry.templateRoute] ?? {};
+    const defaultAuth = entry.source === "discovered" && entry.runtime === "api" && !template.auth
+      ? DEFAULT_API_AUTH_BY_PROVIDER[entry.provider]
+      : undefined;
     const base: ModelRoute = { ...template, provider: entry.provider, runtime: entry.runtime, model: entry.model, capabilities: entry.capabilities,
-      ...(entry.provider === "openrouter" && !template.auth ? { auth: "openrouter-api" } : {}) };
+      ...(defaultAuth ? { auth: defaultAuth } : {}) };
     const effective = entry.source === "configured" ? config.routes[entry.route]?.reasoning : entry.routingMetadata?.defaultReasoning;
     const supported = (entry.reasoning ?? []).filter((effort): effort is NonNullable<ModelRoute["reasoning"]> => ReasoningEffortSchema.safeParse(effort).success)
       .filter((effort) => entry.provider !== "anthropic" || !["minimal", "ultra"].includes(effort))

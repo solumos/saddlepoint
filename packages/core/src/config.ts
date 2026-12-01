@@ -79,6 +79,7 @@ export const SaddlepointConfigSchema = z.object({
   for (const [name, route] of Object.entries(config.routes)) {
     const valid = route.runtime === "codex" ? route.provider === "openai"
       : route.runtime === "claude" ? route.provider === "anthropic"
+      : route.runtime === "gemini" ? route.provider === "google"
       : route.runtime === "mock" ? route.provider === "mock"
         : route.runtime === "api" && (route.provider === "openai" || route.provider === "anthropic"
           || route.provider === "google" || route.provider === "openrouter");

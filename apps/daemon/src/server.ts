@@ -252,6 +252,14 @@ export class DaemonServer {
                 provider: "anthropic", runtime: "claude", ...event,
               });
             });
+          } else if (params.provider === "google" && params.runtime === "gemini") {
+            result = await this.providers.startGeminiLogin((event) => {
+              if (!event.output) this.providerChanged();
+              this.store.appendEvent("system.notice", {
+                message: event.output ? "Gemini login output" : event.success ? "Gemini login completed" : "Gemini login failed",
+                provider: "google", runtime: "gemini", ...event,
+              });
+            });
           } else if (params.provider === "openrouter" && params.runtime === "api") {
             const authName = String((request.params as { authName?: string }).authName ?? "openrouter-api");
             result = await this.providers.startOpenRouterLogin(authName, (completion) => {
@@ -261,12 +269,13 @@ export class DaemonServer {
                 provider: "openrouter", runtime: "api", authName, ...completion,
               });
             });
-          } else throw new Error("Interactive login is available for ChatGPT, Claude subscription and OpenRouter API runtimes");
+          } else throw new Error("Interactive login is available for ChatGPT, Claude, Gemini and OpenRouter runtimes");
           break;
         }
         case "provider.login.cancel": {
           const params = request.params as { loginId: string; runtime?: string };
           if (params.runtime === "claude") this.providers.cancelClaudeLogin(params.loginId);
+          else if (params.runtime === "gemini") this.providers.cancelGeminiLogin(params.loginId);
           else if (params.runtime === "api") this.providers.cancelOpenRouterLogin(params.loginId);
           else if (params.runtime === "codex") await this.providers.cancelChatGptLogin(params.loginId);
           else throw new Error("Unknown interactive login runtime");
@@ -277,6 +286,7 @@ export class DaemonServer {
           const params = request.params as { provider: string; runtime: string };
           if (params.provider === "openai" && params.runtime === "codex") await this.providers.logoutChatGpt();
           else if (params.provider === "anthropic" && params.runtime === "claude") await this.providers.logoutClaude();
+          else if (params.provider === "google" && params.runtime === "gemini") await this.providers.logoutGemini();
           else throw new Error("Unknown subscription runtime");
           await this.refreshModelCatalog(true);
           this.store.appendEvent("system.notice", { message: "Provider account logged out", provider: params.provider, runtime: params.runtime });

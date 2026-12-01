@@ -3,13 +3,26 @@ import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
 
+export const DEFAULT_PROVIDER_AUTH_NAMES: Record<string, string> = {
+  openai: "openai-api",
+  anthropic: "anthropic-api",
+  google: "google-api",
+  openrouter: "openrouter-api",
+  typesafe: "typesafe-api",
+};
+
+export function defaultAuthNameForProvider(provider: string): string | undefined {
+  return DEFAULT_PROVIDER_AUTH_NAMES[provider];
+}
+
 function environmentName(authName: string): string {
   return authName.replace(/[^a-zA-Z0-9]/g, "_").toUpperCase();
 }
 
 export async function resolveCredential(authName: string | undefined, provider: string): Promise<string | undefined> {
+  const effectiveAuth = authName ?? defaultAuthNameForProvider(provider);
   const names = [
-    authName ? environmentName(authName) : undefined,
+    effectiveAuth ? environmentName(effectiveAuth) : undefined,
     provider === "openai" ? "OPENAI_API_KEY" : undefined,
     provider === "anthropic" ? "ANTHROPIC_API_KEY" : undefined,
     provider === "google" ? "GEMINI_API_KEY" : undefined,
@@ -20,9 +33,9 @@ export async function resolveCredential(authName: string | undefined, provider: 
   for (const name of names) {
     if (process.env[name]) return process.env[name];
   }
-  if (process.platform !== "darwin" || !authName) return undefined;
+  if (process.platform !== "darwin" || !effectiveAuth) return undefined;
   try {
-    const { stdout } = await execFileAsync("security", ["find-generic-password", "-s", `saddlepoint:${authName}`, "-w"], {
+    const { stdout } = await execFileAsync("security", ["find-generic-password", "-s", `saddlepoint:${effectiveAuth}`, "-w"], {
       timeout: 5_000,
     });
     return stdout.trim() || undefined;

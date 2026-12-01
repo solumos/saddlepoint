@@ -17,7 +17,7 @@ function executable(candidate: string): boolean {
  * Resolve user-installed provider CLIs even when Saddlepoint was launched from
  * Finder, where macOS supplies a much smaller PATH than an interactive shell.
  */
-export function resolveExecutable(name: string): string {
+export function findExecutable(name: string): string | null {
   const override = process.env[`SADDLEPOINT_${name.toUpperCase()}_BIN`]
     ?? process.env[`${name.toUpperCase()}_BIN`];
   if (override) {
@@ -37,7 +37,11 @@ export function resolveExecutable(name: string): string {
     path.join(home, ".volta", "bin", name),
     path.join(home, ".bun", "bin", name),
   ];
-  return candidates.find(executable) ?? name;
+  return candidates.find(executable) ?? null;
+}
+
+export function resolveExecutable(name: string): string {
+  return findExecutable(name) ?? name;
 }
 
 /** Resolve the SDK-matched native Claude binary, including electron-builder's asar-unpacked location. */
