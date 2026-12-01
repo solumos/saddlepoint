@@ -202,4 +202,26 @@ describe("managed workspace skills", () => {
     expect(all.find((item) => item.name === "claude-helper")?.active).toBe(false);
     expect(all.find((item) => item.name === "socratic-tutor")?.active).toBe(false);
   });
+
+  it("discovers ~/.codex and ~/.cursor skills as model-agnostic without pinning vendor frontmatter.model", async () => {
+    const codexSkill = path.join(homeDirectory, ".codex", "skills", "custom-codex");
+    const codexSystem = path.join(homeDirectory, ".codex", "skills", ".system", "internal");
+    const cursorSkill = path.join(homeDirectory, ".cursor", "skills", "cursor-helper");
+    await mkdir(codexSkill, { recursive: true });
+    await mkdir(codexSystem, { recursive: true });
+    await mkdir(cursorSkill, { recursive: true });
+    await writeFile(path.join(codexSkill, "SKILL.md"), `---\nname: custom-codex\ndescription: Imported skill\nmodel: gpt-5-codex\nallowed-tools: Read, Bash\n---\nModel-agnostic workflow.\n`);
+    await writeFile(path.join(codexSystem, "SKILL.md"), source("internal", "Should be skipped."));
+    await writeFile(path.join(cursorSkill, "SKILL.md"), source("cursor-helper", "Cursor skill body."));
+
+    const registry = new SkillRegistry({ homeDirectory });
+    await registry.load(workspace);
+
+    const importedCodex = registry.get("custom-codex");
+    expect(importedCodex?.source).toBe("codex");
+    expect(importedCodex?.saddlepoint.route).toBeUndefined();
+    expect(importedCodex?.saddlepoint.tools).toBeUndefined();
+    expect(registry.get("internal")).toBeUndefined();
+    expect(registry.get("cursor-helper")?.source).toBe("cursor");
+  });
 });

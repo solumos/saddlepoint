@@ -93,11 +93,11 @@ test("SkillLibraryOverlay groups skills by source, toggles skill and source mute
     assert.match(frame, /poteto-mode/);
     assert.match(frame, /legacy-codex/);
 
-    // Move to legacy-codex and Shift+Tab to mute the entire Codex source!
+    // Move to legacy-codex and Shift+Tab to mute the entire Codex import folder!
     await press("\u001b[B");
     await press("\u001b[Z", 100);
     assert.deepEqual(config.skills.disabledSources, ["codex"]);
-    assert.match(frame, /CODEX \(MUTED\)/);
+    assert.match(frame, /IMPORTED \(~\/\.CODEX\) \(MUTED\)/);
     assert.match(frame, /1\/2 active/);
 
     // Move back to poteto-mode and Space to disable/re-enable it

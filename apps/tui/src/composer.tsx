@@ -121,12 +121,16 @@ export function Composer({ client, snapshot, selectedSession, selectedAgent, ini
       ...(!selectedAgent?.parentId
         ? skillCatalog
           .filter((skill) => skill.active && (!mentionQuery || `${skill.name} ${skill.description ?? ""}`.toLowerCase().includes(mentionQuery)))
-          .slice(0, 5)
-          .map((skill): MentionSuggestion => ({ kind: "skill", id: skill.name, label: skill.name, description: `${skill.source} skill · ${skill.description ?? ""}`.replace(/ · $/, "") }))
+          .sort((a, b) => {
+            const rank = (s: SkillSummary) => s.source === "workspace" ? 0 : s.source === "builtin" ? 1 : s.source === "shared" ? 2 : 3;
+            return rank(a) - rank(b) || a.name.localeCompare(b.name);
+          })
+          .slice(0, 6)
+          .map((skill): MentionSuggestion => ({ kind: "skill", id: skill.name, label: skill.name, description: `skill · ${skill.description ?? skill.source}` }))
         : []),
       ...workspaceFiles
         .filter((file) => !mentionQuery || file.toLowerCase().includes(mentionQuery))
-        .slice(0, 6)
+        .slice(0, 5)
         .map((file): MentionSuggestion => ({ kind: "file", id: file, label: file, description: "workspace file" })),
     ].slice(0, 8)
     : [];

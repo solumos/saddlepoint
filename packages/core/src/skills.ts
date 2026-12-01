@@ -135,9 +135,10 @@ function metadataFrom(frontmatter: Record<string, unknown>): SaddlepointSkillMet
   const direct = isRecord(directValue) ? directValue : {};
   const combined = { ...nested, ...direct };
 
-  const route = optionalString(combined.route ?? frontmatter.route ?? frontmatter.model, "saddlepoint.route");
+  // Skills are model-agnostic by default; only explicit Saddlepoint route metadata pins a route.
+  const route = optionalString(combined.route ?? frontmatter.route, "saddlepoint.route");
   const role = optionalString(combined.role, "saddlepoint.role");
-  const tools = stringArray(combined.tools ?? frontmatter["allowed-tools"], "saddlepoint.tools");
+  const tools = stringArray(combined.tools, "saddlepoint.tools");
 
   const rawBudget = combined.budget;
   if (rawBudget !== undefined && !isRecord(rawBudget)) throw new Error("saddlepoint.budget must be a mapping");
@@ -477,8 +478,12 @@ export class SkillRegistry {
       { path: path.join(workspace, "skills"), source: "workspace", scope: "workspace", editable: false, precedence: 1, managed: false },
       { path: path.join(workspace, ".agents", "skills"), source: "shared", scope: "workspace", editable: false, precedence: 2, managed: false },
       { path: path.join(workspace, ".claude", "skills"), source: "claude", scope: "workspace", editable: false, precedence: 3, managed: false },
+      { path: path.join(workspace, ".codex", "skills"), source: "codex", scope: "workspace", editable: false, precedence: 3, managed: false },
+      { path: path.join(workspace, ".cursor", "skills"), source: "cursor", scope: "workspace", editable: false, precedence: 3, managed: false },
       { path: path.join(home, ".agents", "skills"), source: "shared", scope: "global", editable: false, precedence: 4, managed: false },
       { path: path.join(home, ".claude", "skills"), source: "claude", scope: "global", editable: false, precedence: 5, managed: false },
+      { path: path.join(home, ".codex", "skills"), source: "codex", scope: "global", editable: false, precedence: 5, managed: false },
+      { path: path.join(home, ".cursor", "skills"), source: "cursor", scope: "global", editable: false, precedence: 5, managed: false },
       ...extraRoots,
       { path: fileURLToPath(new URL("../skills", import.meta.url)), source: "builtin", scope: "global", editable: false, precedence: 6, managed: false },
     ];
@@ -513,7 +518,18 @@ export class SkillRegistry {
           continue;
         }
       }
-      const skillPaths = root.managed ? await this.findManagedSkillFiles(resolvedRoot) : await this.findSkillFiles(resolvedRoot);
+      let skillPaths: string[];
+      try {
+        skillPaths = root.managed ? await this.findManagedSkillFiles(resolvedRoot) : await this.findSkillFiles(resolvedRoot);
+      } catch (error) {
+        this.errors.push({
+          path: resolvedRoot,
+          error: error instanceof Error ? error.message : String(error),
+          source: root.source,
+          scope: root.scope,
+        });
+        continue;
+      }
       for (const skillPath of skillPaths) {
         try {
           const content = await readFile(skillPath, "utf8");
@@ -568,7 +584,7 @@ export class SkillRegistry {
     const output: string[] = [];
     const entries = await readdir(root, { withFileTypes: true });
     for (const entry of entries.sort((left, right) => left.name.localeCompare(right.name))) {
-      if (entry.name.startsWith(".") && depth > 0) continue;
+      if (entry.name.startsWith(".")) continue;
       const candidate = path.join(root, entry.name);
       if (entry.isDirectory()) {
         const canonical = path.join(candidate, "SKILL.md");

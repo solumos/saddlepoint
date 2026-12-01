@@ -6,15 +6,16 @@ import { suggestionWindow } from "./commands.js";
 import { clean } from "./navigation.js";
 import type { ConfigDocument } from "./settings.js";
 
-const SOURCE_ORDER: readonly SkillSource[] = ["workspace", "builtin", "shared", "claude", "codex"];
-const SOURCE_FILTERS: readonly ("all" | SkillSource)[] = ["all", "builtin", "workspace", "shared", "claude", "codex"];
+const SOURCE_ORDER: readonly SkillSource[] = ["workspace", "builtin", "shared", "claude", "codex", "cursor"];
+const SOURCE_FILTERS: readonly ("all" | SkillSource)[] = ["all", "builtin", "workspace", "shared", "claude", "codex", "cursor"];
 
 function sourceLabel(source: SkillSource): string {
-  if (source === "builtin") return "Built-in";
+  if (source === "builtin") return "Built-in (Saddlepoint)";
   if (source === "workspace") return "Workspace";
-  if (source === "shared") return "Shared / Extra";
-  if (source === "claude") return "Claude";
-  return "Codex";
+  if (source === "shared") return "Personal (~/.agents)";
+  if (source === "claude") return "Imported (~/.claude)";
+  if (source === "codex") return "Imported (~/.codex)";
+  return "Imported (~/.cursor)";
 }
 
 function compact(value: string, max = 56): string {
@@ -167,8 +168,8 @@ export function SkillLibraryOverlay({ client, height, onInspect, onClose }: {
   return (
     <Box flexDirection="column" borderStyle="round" borderColor="cyan" paddingX={1} width="100%" overflow="hidden">
       <Box justifyContent="space-between" width="100%">
-        <Text bold color="cyan">SKILL LIBRARY · {activeCount}/{skills.length} active</Text>
-        <Text dimColor>Filter: {sourceFilter === "all" ? "All" : sourceLabel(sourceFilter)} (Tab)</Text>
+        <Text bold color="cyan">SKILL LIBRARY · {activeCount}/{skills.length} active <Text dimColor>(all model-agnostic)</Text></Text>
+        <Text dimColor>Folder: {sourceFilter === "all" ? "All" : sourceLabel(sourceFilter)} (Tab)</Text>
       </Box>
       <Text dimColor wrap="truncate-end">Search: {query || "type to filter…"}{mutedSummary}</Text>
       {visible.items.map((skill, offset) => {

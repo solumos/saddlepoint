@@ -1825,6 +1825,9 @@ export class HarnessEngine {
     const words = new Set(`${agent.role} ${request}`.toLowerCase().match(/[a-z0-9_-]{3,}/g) ?? []);
     return all.map((skill) => {
       let score = selected.has(skill.name) ? 1_000 : 0;
+      if (skill.source === "workspace") score += 20;
+      else if (skill.source === "builtin") score += 10;
+      else if (skill.source === "shared") score += 5;
       const searchable = `${skill.name} ${skill.description ?? ""}`.toLowerCase();
       for (const word of words) if (searchable.includes(word)) score += 3;
       return { skill, score };
